@@ -38,7 +38,7 @@
 </div>
 <div id="set">
   <label class="row"><input type="checkbox" id="lowLat" checked> <b>저지연 모드</b></label>
-  <small>버퍼 최소화 + H.264 하드웨어 인코딩. 네트워크가 불안하면 화면이 튈 수 있어요.</small>
+  <small>버퍼 최소화 + H.264 하드웨어 인코딩 + 소리 끄기. 네트워크가 불안하면 화면이 튈 수 있어요.</small>
   <div class="row">해상도
     <select id="scale">
       <option value="100">원본 그대로</option><option value="75">75%</option>
@@ -66,7 +66,7 @@
     비트레이트 <b id="hBit">-</b><br>
     입력 지연 <b id="hLat">-</b><br>
     연결 방식 <b id="hCon">-</b><br>
-    <span style="color:#888">뷰어 v4.3</span>
+    <span style="color:#888">뷰어 v4.2</span>
   </div>
 </div>
 <script>
@@ -162,7 +162,7 @@ $('setBtn').onclick = () => $('set').classList.toggle('open');
 
 function viewUrl(){
   let u = `${NINJA}/?view=${curRoom}&password=${encodeURIComponent(pw)}&cleanoutput&label=viewer`;
-  if ($('lowLat').checked) u += '&buffer=0&codec=h264';
+  if ($('lowLat').checked) u += '&buffer=0&codec=h264&noaudio';
   if ($('scale').value !== 'auto') u += '&scale=' + $('scale').value;
   if (!$('brAuto').checked) u += `&videobitrate=${brKbps}&screensharebitrate=${brKbps}`;
   return u;
@@ -186,11 +186,14 @@ async function enterControl(){
   kbLocked = false;
   try { if (navigator.keyboard && navigator.keyboard.lock){ await navigator.keyboard.lock(); kbLocked = true; } } catch {}
   pad.style.pointerEvents = 'auto';
+  // iframe(VDO.Ninja)에 포커스가 남아 있으면 키 입력이 이 페이지로 안 옴 → 포커스를 pad로 가져옴
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  pad.tabIndex = -1; pad.focus();
   $('cmode').disabled = true;
   if (isOverlay()){
     controlling = true;
     q.push({t:'cur', v:0});   // 호스트 커서 숨기기 (커서 두 개 방지)
-    hint(kbLocked ? '조작 중 · 나가려면 Esc를 2초 길게 누르세요' : '조작 중 · 나가려면 Esc를 누르세요', 4000);
+    hint(kbLocked ? '조작 중 · 나가려면 Esc를 2초 길게 누르세요' : '조작 중 · 나가려면 Esc를 누르세요 (키 잠금 실패: Alt+Tab, Win 키는 내 PC에서 먼저 처리돼요)', 4000);
   } else lockPointer();
 }
 function stopControl(){
