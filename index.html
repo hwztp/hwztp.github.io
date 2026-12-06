@@ -14,6 +14,12 @@
   #pad{position:absolute;inset:0;pointer-events:none}
   #hud{position:absolute;right:12px;bottom:12px;background:rgba(0,0,0,.55);color:#ddd;font:12px/1.6 Consolas,"Malgun Gothic",monospace;
        padding:7px 11px;border-radius:7px;pointer-events:none;min-width:150px;z-index:5}
+  #set{position:absolute;top:48px;right:10px;z-index:20;background:#1c1c1c;border:1px solid #333;border-radius:8px;
+       padding:12px 14px;width:330px;font-size:14px;display:none;box-shadow:0 6px 20px #0008}
+  #set.open{display:block}
+  #set .row{display:flex;align-items:center;gap:8px;margin:8px 0}
+  #set small{color:#999;display:block;line-height:1.4}
+  #brSlider{flex:1} #brNum{width:80px}
   #hud b{color:#fff;font-weight:normal} .ok{color:#6e6}.wait{color:#fc6}.bad{color:#f77}
   #hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:#000c;padding:7px 14px;
         border-radius:8px;font-size:14px;pointer-events:none;transition:opacity .4s}
@@ -27,7 +33,27 @@
   <button id="ctl" disabled>조작 시작</button>
   조작 방식 <select id="cmode"><option value="overlay">오버레이 (빠름)</option><option value="lock">마우스 잠금 (게임용)</option></select>
   전송 방식 <select id="mode"><option value="data">데이터 (기본)</option><option value="chat">채팅 (예비)</option></select>
+  <button id="setBtn">설정</button>
   <span id="st">대기 중</span> <span id="lat"></span>
+</div>
+<div id="set">
+  <label class="row"><input type="checkbox" id="lowLat" checked> <b>저지연 모드</b></label>
+  <small>버퍼 최소화 + H.264 하드웨어 인코딩 + 소리 끄기. 네트워크가 불안하면 화면이 튈 수 있어요.</small>
+  <div class="row">해상도
+    <select id="scale">
+      <option value="100">원본 그대로</option><option value="75">75%</option>
+      <option value="50">50% (빠름)</option><option value="auto">창 크기에 맞춤</option>
+    </select>
+  </div>
+  <div class="row"><b>비트레이트</b> <label><input type="checkbox" id="brAuto" checked> 자동</label></div>
+  <div class="row">
+    <input type="range" id="brSlider" min="0" max="1000" step="1">
+    <input type="number" id="brNum" min="0.5" max="60" step="0.1"> Mbps
+  </div>
+  <small>0.5 ~ 60 Mbps. 네트워크가 못 따라가면 브라우저가 알아서 낮춰요.</small>
+  <div class="row" style="justify-content:flex-end;margin-bottom:0">
+    <span id="setMsg" style="color:#8cf;font-size:12px"></span><button id="apply">적용</button>
+  </div>
 </div>
 <div id="stage">
   <iframe id="ninja" allow="autoplay;fullscreen"></iframe>
@@ -38,7 +64,9 @@
     해상도 <b id="hRes">-</b><br>
     FPS <b id="hFps">-</b><br>
     비트레이트 <b id="hBit">-</b><br>
-    입력 지연 <b id="hLat">-</b>
+    입력 지연 <b id="hLat">-</b><br>
+    연결 방식 <b id="hCon">-</b><br>
+    <span style="color:#888">뷰어 v4.2</span>
   </div>
 </div>
 <script>
@@ -89,11 +117,67 @@ $('join').onclick = () => {
   if (!/^[A-Za-z0-9_]{4,30}$/.test(room)) return alert('방 이름은 영어/숫자 4~30자로 해 주세요.');
   if (pw.length < 6) return alert('비밀번호는 6자 이상이에요.');
   try { localStorage.setItem('rc_room', room); } catch {}
-  frame.src = `${NINJA}/?view=${room}&password=${encodeURIComponent(pw)}&cleanoutput&label=viewer`;
+  curRoom = room;
+  frame.src = viewUrl();
   joined = true;
   $('ctl').disabled = false;
   $('st').textContent = '연결 중... 화면이 보이면 "조작 시작"을 누르세요';
 };
+
+// ---------- 화질 / 지연 설정 ----------
+let curRoom = '';
+const BR_MIN = 500, BR_MAX = 60000;   // kbps (0.5 ~ 60 Mbps)
+const sliderToKbps = s => Math.round(BR_MIN * Math.pow(BR_MAX / BR_MIN, s / 1000));   // 로그 눈금
+const kbpsToSlider = k => Math.round(1000 * Math.log(k / BR_MIN) / Math.log(BR_MAX / BR_MIN));
+let brKbps = 8000;
+
+function loadSettings(){
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem('rc_set') || '{}'); } catch {}
+  if (typeof s.lowLat === 'boolean') $('lowLat').checked = s.lowLat;
+  if (s.scale) $('scale').value = s.scale;
+  if (typeof s.brAuto === 'boolean') $('brAuto').checked = s.brAuto;
+  if (s.br >= BR_MIN && s.br <= BR_MAX) brKbps = s.br;
+  syncBr();
+}
+function saveSettings(){
+  try { localStorage.setItem('rc_set', JSON.stringify({lowLat: $('lowLat').checked, scale: $('scale').value,
+                                                         brAuto: $('brAuto').checked, br: brKbps})); } catch {}
+}
+function syncBr(from){
+  if (from !== 'slider') $('brSlider').value = kbpsToSlider(brKbps);
+  if (from !== 'num') $('brNum').value = +(brKbps / 1000).toFixed(1);
+  const off = $('brAuto').checked;
+  $('brSlider').disabled = off; $('brNum').disabled = off;
+}
+$('brSlider').oninput = () => { brKbps = sliderToKbps(+$('brSlider').value); syncBr('slider'); };
+$('brNum').onchange = () => {
+  let m = parseFloat($('brNum').value);
+  if (!isFinite(m)) m = brKbps / 1000;
+  brKbps = Math.min(BR_MAX, Math.max(BR_MIN, Math.round(m * 1000)));
+  syncBr();
+};
+$('brAuto').onchange = () => syncBr();
+$('setBtn').onclick = () => $('set').classList.toggle('open');
+
+function viewUrl(){
+  let u = `${NINJA}/?view=${curRoom}&password=${encodeURIComponent(pw)}&cleanoutput&label=viewer`;
+  if ($('lowLat').checked) u += '&buffer=0&codec=h264&noaudio';
+  if ($('scale').value !== 'auto') u += '&scale=' + $('scale').value;
+  if (!$('brAuto').checked) u += `&videobitrate=${brKbps}&screensharebitrate=${brKbps}`;
+  return u;
+}
+$('apply').onclick = () => {
+  saveSettings();
+  if (!joined){ $('setMsg').textContent = '저장됨 (접속할 때 적용돼요)'; return; }
+  if (controlling) stopControl();
+  frame.src = viewUrl();   // 새 설정으로 다시 연결 (2~3초)
+  lastPong = 0; gotStats = false;
+  ['hRes','hFps','hBit','hCon'].forEach(id => $(id).textContent = '-');
+  $('setMsg').textContent = '적용 중... 잠시 후 화면이 다시 떠요';
+  setTimeout(() => $('setMsg').textContent = '', 4000);
+};
+loadSettings();
 
 // ---------- 조작 모드 들어가기/나가기 ----------
 $('ctl').onclick = enterControl;
@@ -206,6 +290,7 @@ window.addEventListener('message', e => {
     if (s.res) $('hRes').textContent = s.res;
     if (s.fps != null) $('hFps').textContent = Math.round(s.fps);
     if (s.kbps != null) $('hBit').textContent = s.kbps >= 1000 ? (s.kbps / 1000).toFixed(1) + ' Mbps' : Math.round(s.kbps) + ' kbps';
+    if (s.con){ const el = $('hCon'); el.textContent = s.con === 'relay' ? '중계 (느림)' : '직접 (P2P)'; el.className = s.con === 'relay' ? 'bad' : 'ok'; }
     gotStats = true;
   }
 });
@@ -214,7 +299,10 @@ function scanStats(o, out, depth = 0){
   if (!o || typeof o !== 'object' || depth > 6) return;
   for (const [k, v] of Object.entries(o)){
     const kl = k.toLowerCase();
-    if (typeof v === 'string' && /resolution/.test(kl) && /\d+\s*x\s*\d+/i.test(v)){ if (!out.res) out.res = v.replace(/\s/g, ''); }
+    if (typeof v === 'string' && /candidate|connection/.test(kl) && /^(relay|srflx|prflx|host)$/i.test(v.trim())){
+      if (!out.con || /relay/i.test(v)) out.con = v.trim().toLowerCase();
+    }
+    else if (typeof v === 'string' && /resolution/.test(kl) && /\d+\s*x\s*\d+/i.test(v)){ if (!out.res) out.res = v.replace(/\s/g, ''); }
     else if (typeof v === 'number' && isFinite(v)){
       if (out.fps == null && /(^fps$|frames_?per_?second|framerate|frame_rate)/.test(kl)) out.fps = v;
       else if (out.kbps == null && /bitrate/.test(kl)) out.kbps = v;
