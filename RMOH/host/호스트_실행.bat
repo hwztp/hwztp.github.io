@@ -1,6 +1,5 @@
 @echo off
-chcp 65001 >nul
-rem 관리자 권한이 아니면 스스로 관리자 권한으로 다시 실행 (관리자 창 조작용)
+rem Re-run as administrator if not already (needed to control admin windows)
 net session >nul 2>&1
 if %errorlevel% neq 0 (
   powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
