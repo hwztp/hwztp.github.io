@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>RMOH v5 - 클라이언트 (조작하는 PC)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;800&family=IBM+Plex+Mono:wght@700&display=swap" rel="stylesheet">
+<style>
+  :root{--bg:#050608;--ice:#38bdf8;--ice2:#2563eb;--ice3:#7dd3fc;--line:rgba(255,255,255,.09);--mono:"IBM Plex Mono","Noto Sans KR",Consolas,monospace}
+  html,body{height:100%}
+  body{margin:0;display:flex;flex-direction:column;font-family:"Noto Sans KR",-apple-system,"Malgun Gothic",sans-serif;font-weight:700;background:var(--bg);color:#e5e7eb;overflow:hidden;-webkit-font-smoothing:antialiased}
+
+  /* 상단 바 — Specular-Beam Command Bar */
+  #bar{position:relative;flex:none;margin:8px 8px 6px;padding:7px 10px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;
+       border-radius:18px;background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.028));
+       box-shadow:0 10px 30px rgba(0,0,0,.78);z-index:10}
+  .grp{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+  .lbl{font:12.6px/1 var(--mono);font-weight:700;letter-spacing:.1em;color:#94a3b8}
+  #stat{white-space:normal;font:14.4px/1.4 var(--mono);font-weight:700;flex:1 1 220px;min-width:0}
+  #st{color:#fbbf24} #lat{color:var(--ice3)}
+
+  /* 입력칸 · 선택칸 · 버튼 — 캡슐 */
+  input,select,button{font-size:15.6px;line-height:1.2;font-family:inherit;font-weight:700;color:#f8fafc;outline:none}
+  input[type=text],input:not([type]),input[type=password],input[type=number],select{
+       padding:7px 12px;border-radius:999px;background:rgba(255,255,255,.045);border:1px solid var(--line);
+       box-shadow:inset 0 1px 0 rgba(255,255,255,.06);transition:border-color .25s,box-shadow .25s}
+  input:focus,select:focus{border-color:rgba(56,189,248,.6);box-shadow:0 0 0 3px rgba(56,189,248,.14)}
+  select option{background:#0b0c10;color:#e5e7eb}
+  #bar>button,#set button{padding:7px 16px;border-radius:999px;cursor:pointer;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);
+       box-shadow:inset 0 1px 0 rgba(255,255,255,.12);transition:transform .35s cubic-bezier(.34,1.56,.64,1),background .25s,box-shadow .25s}
+  #bar>button:hover:not(:disabled),#set button:hover{background:rgba(255,255,255,.11);transform:translateY(-1px)}
+  #bar>button:active:not(:disabled),#set button:active{transform:scale(.96)}
+  button.pri{background:linear-gradient(135deg,var(--ice2),var(--ice))!important;border-color:rgba(186,230,253,.4)!important;
+       box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 4px 16px rgba(37,99,235,.35)!important}
+  button:disabled{opacity:.38;cursor:default}
+
+  /* 조작 방식 / 전송 방식 — Segmented Capsule */
+  .segbox{position:relative;display:inline-flex;padding:3px;border-radius:999px;background:rgba(255,255,255,.04);border:1px solid var(--line)}
+  .segbox .thumb{position:absolute;top:3px;bottom:3px;border-radius:999px;background:linear-gradient(180deg,rgba(56,189,248,.24),rgba(37,99,235,.18));
+       box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 14px rgba(56,189,248,.22);transition:left .45s cubic-bezier(.34,1.56,.64,1),width .45s cubic-bezier(.34,1.56,.64,1)}
+  .segbox button{position:relative;padding:5px 12px;border:0;border-radius:999px;background:none;color:#94a3b8;cursor:pointer;transition:color .25s;white-space:nowrap}
+  .segbox button.on{color:#f0f9ff}
+  .segbox.dis{opacity:.45} .segbox.dis button{cursor:default}
+
+  /* 체크박스 — Fluid Toggle */
+  input[type=checkbox]{appearance:none;-webkit-appearance:none;flex:none;position:relative;width:38px;height:22px;margin:0;border-radius:999px;cursor:pointer;
+       background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);transition:background .35s,box-shadow .35s}
+  input[type=checkbox]::before{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
+       background:radial-gradient(circle at 35% 30%,#fff,#e6eaf2);box-shadow:0 2px 6px rgba(15,23,42,.45);transition:left .45s cubic-bezier(.34,1.56,.64,1)}
+  input[type=checkbox]:checked{background:linear-gradient(90deg,var(--ice2),var(--ice));border-color:rgba(186,230,253,.45);box-shadow:0 0 14px rgba(56,189,248,.35)}
+  input[type=checkbox]:checked::before{left:18px}
+
+  /* 슬라이더 */
+  input[type=range]{accent-color:var(--ice)}
+  input[type=range]:disabled{opacity:.4}
+
+  /* 화면 영역 */
+  #stage{position:relative;flex:1;min-height:0;width:100%;background:#000}
+  #stage:fullscreen{width:100vw;height:100vh}
+  #ninja{position:absolute;inset:0;width:100%;height:100%;border:0}
+  #pad{position:absolute;inset:0;pointer-events:none}
+
+  /* 설정창 */
+  #set{position:fixed;top:var(--barB,64px);right:10px;z-index:20;width:min(340px,calc(100vw - 20px));box-sizing:border-box;
+       max-height:calc(100vh - var(--barB,64px) - 10px);overflow:auto;padding:14px 16px;font-size:15.6px;display:none;
+       border-radius:18px;background:rgba(11,12,16,.86);border:1px solid var(--line);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);
+       box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 16px 40px rgba(0,0,0,.7)}
+  #set.open{display:block;animation:pop .4s cubic-bezier(.34,1.56,.64,1)}
+  @keyframes pop{from{opacity:0;transform:translateY(-6px) scale(.97)}}
+  #set .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:9px 0}
+  #set small{color:#71717a;display:block;line-height:1.5;font-size:13.8px}
+  #set b{font-weight:600;color:#f8fafc}
+  #brSlider{flex:1;min-width:120px} #brNum{width:80px}
+
+  /* 상태창 / 안내 */
+  #hud{position:absolute;right:12px;bottom:12px;z-index:5;min-width:160px;padding:9px 13px;pointer-events:none;
+       font:13.8px/1.7 var(--mono);font-weight:700;letter-spacing:.03em;color:#94a3b8;border-radius:14px;
+       background:rgba(5,6,8,.72);border:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+       box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 8px 24px rgba(0,0,0,.6)}
+  #hud b{color:#f8fafc;font-weight:700} .ok{color:var(--ice3)!important}.wait{color:#fbbf24!important}.bad{color:#f87171!important}
+  #hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);max-width:calc(100% - 24px);padding:8px 16px;pointer-events:none;
+        font-size:15.6px;border-radius:999px;background:rgba(5,6,8,.78);border:1px solid rgba(56,189,248,.28);color:#e0f2fe;
+        backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 0 18px rgba(56,189,248,.18);transition:opacity .4s}
+  #hud.off{display:none}
+</style>
+</head>
+<body>
+<div id="bar">
+  <span class="grp"><span class="lbl">방 이름</span><input id="room" size="12"></span>
+  <span class="grp"><span class="lbl">비밀번호</span><input id="pw" type="password" size="12"></span>
+  <button id="join" class="pri">접속</button>
+  <button id="ctl" class="pri" disabled>조작 시작</button>
+  <span class="grp"><span class="lbl">조작 방식</span><select id="cmode" class="seg"><option value="overlay">오버레이 (빠름)</option><option value="lock">마우스 잠금 (게임용)</option></select></span>
+  <span class="grp"><span class="lbl">전송 방식</span><select id="mode" class="seg"><option value="data">데이터 (기본)</option><option value="chat">채팅 (예비)</option></select></span>
+  <button id="setBtn">설정</button>
+  <span id="stat"><span id="st">대기 중</span> <span id="lat"></span></span>
+</div>
+<div id="set">
+  <label class="row"><input type="checkbox" id="hudOn" checked> <b>상태 표시 (오른쪽 아래)</b></label>
+  <label class="row"><input type="checkbox" id="lowLat" checked> <b>저지연 모드</b></label>
+  <small>버퍼 최소화 + H.264 하드웨어 인코딩. 네트워크가 불안하면 화면이 튈 수 있어요.</small>
+  <div class="row">해상도
+    <select id="scale">
+      <option value="100">원본 그대로</option><option value="75">75%</option>
+      <option value="50">50% (빠름)</option><option value="auto">창 크기에 맞춤</option>
+    </select>
+  </div>
+  <div class="row"><b>비트레이트</b> <label><input type="checkbox" id="brAuto" checked> 자동</label></div>
+  <div class="row">
+    <input type="range" id="brSlider" min="0" max="1000" step="1">
+    <input type="number" id="brNum" min="0.5" max="60" step="0.1"> Mbps
+  </div>
+  <small>0.5 ~ 60 Mbps. 네트워크가 못 따라가면 브라우저가 알아서 낮춰요.</small>
+  <div class="row" style="justify-content:flex-end;margin-bottom:0">
+    <span id="setMsg" style="color:#8cf;font-size:14.4px"></span><button id="apply">적용</button>
+  </div>
+</div>
+<div id="stage">
+  <iframe id="ninja" allow="autoplay;fullscreen"></iframe>
+  <div id="pad"></div>
+  <div id="hint" style="opacity:0"></div>
+  <div id="hud">
+    상태 <b id="hSt" class="wait">대기 중</b><br>
+    해상도 <b id="hRes">-</b><br>
+    FPS <b id="hFps">-</b><br>
+    비트레이트 <b id="hBit">-</b><br>
+    입력 지연 <b id="hLat">-</b><br>
+    연결 방식 <b id="hCon">-</b><br>
+    <span style="color:#888">RMOH v5</span>
+  </div>
+</div>
+<script>
+const NINJA = 'https://vdo.ninja';
+const $ = id => document.getElementById(id);
+const frame = $('ninja'), pad = $('pad'), stage = $('stage');
+let joined = false, controlling = false, kbLocked = false, pw = '';
+let acc = {x:0, y:0}, q = [], lastPong = 0, hintTimer = 0;
+let hostW = 16, hostH = 9, absPos = null;   // 호스트 화면 비율 (pong으로 갱신)
+const isOverlay = () => $('cmode').value === 'overlay';
+
+// ---------- 세그먼트 캡슐 (select를 버튼 묶음으로 보여줌) ----------
+document.querySelectorAll('select.seg').forEach(sel => {
+  const box = document.createElement('span'); box.className = 'segbox';
+  const th = document.createElement('i'); th.className = 'thumb'; box.append(th);
+  const btns = [...sel.options].map(o => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = o.text;
+    b.onclick = () => { if (sel.disabled) return; sel.value = o.value; sel.dispatchEvent(new Event('change')); paint(); };
+    box.append(b); return b;
+  });
+  function paint(){
+    const i = Math.max(0, sel.selectedIndex), b = btns[i];
+    btns.forEach((x, j) => x.classList.toggle('on', j === i));
+    th.style.left = b.offsetLeft + 'px'; th.style.width = b.offsetWidth + 'px';
+    box.classList.toggle('dis', sel.disabled);
+  }
+  sel.style.display = 'none'; sel.after(box);
+  new MutationObserver(paint).observe(sel, {attributes: true});
+  new ResizeObserver(paint).observe(box); paint();
+});
+// 상단 바 높이가 바뀌면(줄바꿈) 설정창 위치도 맞춤
+new ResizeObserver(() => document.documentElement.style.setProperty('--barB', ($('bar').getBoundingClientRect().bottom + 8) + 'px')).observe($('bar'));
+try { $('room').value = localStorage.getItem('rc_room') || ''; } catch {}
+
+// 영상이 화면 안에 실제로 그려진 영역 (검은 여백 제외)
+function videoRect(){
+  const r = stage.getBoundingClientRect(), a = hostW / hostH;
+  let w = r.width, h = r.width / a;
+  if (h > r.height){ h = r.height; w = h * a; }
+  return {left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, w, h};
+}
+function posOf(e){
+  const v = videoRect();
+  const x = (e.clientX - v.left) / v.w, y = (e.clientY - v.top) / v.h;
+  if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+  return {t:'ma', x: +x.toFixed(5), y: +y.toFixed(5)};
+}
+
+function hint(text, ms = 3000){
+  const h = $('hint'); h.textContent = text; h.style.opacity = 1;
+  clearTimeout(hintTimer); if (ms) hintTimer = setTimeout(() => h.style.opacity = 0, ms);
+}
+function decodeHtml(s){ const t = document.createElement('textarea'); t.innerHTML = s; return t.value; }
+function findKey(obj, key, depth = 0){
+  if (depth > 3 || obj == null) return null;
+  if (typeof obj === 'string'){
+    if (!obj.includes(key)) return null;
+    try { return findKey(JSON.parse(decodeHtml(obj)), key, depth + 1); } catch { return null; }
+  }
+  if (typeof obj !== 'object') return null;
+  if (obj[key] !== undefined) return obj[key];
+  for (const v of Object.values(obj)){ const r = findKey(v, key, depth + 1); if (r) return r; }
+  return null;
+}
+
+// ---------- 접속 ----------
+$('join').onclick = () => {
+  const room = $('room').value.trim();
+  pw = $('pw').value;
+  if (!/^[A-Za-z0-9_]{4,30}$/.test(room)) return alert('방 이름은 영어/숫자 4~30자로 해 주세요.');
+  if (pw.length < 6) return alert('비밀번호는 6자 이상이에요.');
+  try { localStorage.setItem('rc_room', room); } catch {}
+  curRoom = room;
+  frame.src = viewUrl();
+  joined = true;
+  $('ctl').disabled = false;
+  $('st').textContent = '연결 중... 화면이 보이면 "조작 시작"을 누르세요';
+};
+
+// ---------- 화질 / 지연 설정 ----------
+let curRoom = '';
+const BR_MIN = 500, BR_MAX = 60000;   // kbps (0.5 ~ 60 Mbps)
+const sliderToKbps = s => Math.round(BR_MIN * Math.pow(BR_MAX / BR_MIN, s / 1000));   // 로그 눈금
+const kbpsToSlider = k => Math.round(1000 * Math.log(k / BR_MIN) / Math.log(BR_MAX / BR_MIN));
+let brKbps = 8000;
+
+function loadSettings(){
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem('rc_set') || '{}'); } catch {}
+  if (typeof s.lowLat === 'boolean') $('lowLat').checked = s.lowLat;
+  if (s.scale) $('scale').value = s.scale;
+  if (typeof s.brAuto === 'boolean') $('brAuto').checked = s.brAuto;
+  if (s.br >= BR_MIN && s.br <= BR_MAX) brKbps = s.br;
+  if (typeof s.hud === 'boolean') $('hudOn').checked = s.hud;
+  $('hud').classList.toggle('off', !$('hudOn').checked);
+  syncBr();
+}
+function saveSettings(){
+  try { localStorage.setItem('rc_set', JSON.stringify({lowLat: $('lowLat').checked, scale: $('scale').value,
+                                                         brAuto: $('brAuto').checked, br: brKbps, hud: $('hudOn').checked})); } catch {}
+}
+function syncBr(from){
+  if (from !== 'slider') $('brSlider').value = kbpsToSlider(brKbps);
+  if (from !== 'num') $('brNum').value = +(brKbps / 1000).toFixed(1);
+  const off = $('brAuto').checked;
+  $('brSlider').disabled = off; $('brNum').disabled = off;
+}
+$('brSlider').oninput = () => { brKbps = sliderToKbps(+$('brSlider').value); syncBr('slider'); };
+$('brNum').onchange = () => {
+  let m = parseFloat($('brNum').value);
+  if (!isFinite(m)) m = brKbps / 1000;
+  brKbps = Math.min(BR_MAX, Math.max(BR_MIN, Math.round(m * 1000)));
+  syncBr();
+};
+$('brAuto').onchange = () => syncBr();
+$('hudOn').onchange = () => { $('hud').classList.toggle('off', !$('hudOn').checked); saveSettings(); };   // 바로 적용
+$('setBtn').onclick = () => $('set').classList.toggle('open');
+
+function viewUrl(){
+  let u = `${NINJA}/?view=${curRoom}&password=${encodeURIComponent(pw)}&cleanoutput&label=viewer`;
+  if ($('lowLat').checked) u += '&buffer=0&codec=h264';
+  if ($('scale').value !== 'auto') u += '&scale=' + $('scale').value;
+  if (!$('brAuto').checked) u += `&videobitrate=${brKbps}&screensharebitrate=${brKbps}`;
+  return u;
+}
+$('apply').onclick = () => {
+  saveSettings();
+  if (!joined){ $('setMsg').textContent = '저장됨 (접속할 때 적용돼요)'; return; }
+  if (controlling) stopControl();
+  frame.src = viewUrl();   // 새 설정으로 다시 연결 (2~3초)
+  lastPong = 0; gotStats = false;
+  ['hRes','hFps','hBit','hCon'].forEach(id => $(id).textContent = '-');
+  $('setMsg').textContent = '적용 중... 잠시 후 화면이 다시 떠요';
+  setTimeout(() => $('setMsg').textContent = '', 4000);
+};
+loadSettings();
+
+// ---------- 조작 모드 들어가기/나가기 ----------
+$('ctl').onclick = enterControl;
+async function enterControl(){
+  try { await stage.requestFullscreen(); } catch {}
+  kbLocked = false;
+  try { if (navigator.keyboard && navigator.keyboard.lock){ await navigator.keyboard.lock(); kbLocked = true; } } catch {}
+  pad.style.pointerEvents = 'auto';
+  // iframe(VDO.Ninja)에 포커스가 남아 있으면 키 입력이 이 페이지로 안 옴 → 포커스를 pad로 가져옴
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  pad.tabIndex = -1; pad.focus();
+  $('cmode').disabled = true;
+  if (isOverlay()){
+    controlling = true;
+    q.push({t:'cur', v:0});   // 호스트 커서 숨기기 (커서 두 개 방지)
+    hint(kbLocked ? '조작 중 · 나가려면 Esc를 2초 길게 누르세요' : '조작 중 · 나가려면 Esc를 누르세요 (키 잠금 실패: Alt+Tab, Win 키는 내 PC에서 먼저 처리돼요)', 4000);
+  } else lockPointer();
+}
+function stopControl(){
+  if (!controlling && pad.style.pointerEvents !== 'auto') return;
+  controlling = false; absPos = null; pad.style.cursor = '';
+  q.push({t:'rel'}, {t:'cur', v:1}); flush();
+  pad.style.pointerEvents = 'none';
+  $('cmode').disabled = false;
+  try { navigator.keyboard && navigator.keyboard.unlock(); } catch {}
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  hint('조작이 꺼졌어요');
+}
+async function lockPointer(){
+  try { await pad.requestPointerLock({unadjustedMovement: true}); }
+  catch { try { await pad.requestPointerLock(); } catch { hint('화면을 한 번 클릭하면 조작이 시작돼요', 0); } }
+}
+pad.addEventListener('mousedown', e => { if (!controlling && !isOverlay()){ e.preventDefault(); lockPointer(); } });
+
+document.addEventListener('pointerlockchange', () => {
+  if (isOverlay()) return;
+  if (document.pointerLockElement === pad){
+    controlling = true;
+    hint(kbLocked ? '조작 중 · 나가려면 Esc를 2초 길게 누르세요' : '조작 중 · 나가려면 Esc를 누르세요 (Alt+Tab, Win 키는 내 PC에서 먼저 처리될 수 있어요)', 4000);
+  } else stopControl();
+});
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement) return;
+  if (document.pointerLockElement) document.exitPointerLock(); else stopControl();
+});
+window.addEventListener('blur', () => { if (joined){ q.push({t:'rel'}); flush(); } });
+window.addEventListener('beforeunload', () => { if (joined){ q.push({t:'rel'}); flush(); } });
+
+// ---------- 입력 수집 ----------
+pad.addEventListener('mousemove', e => {
+  if (!controlling) return;
+  if (isOverlay()) absPos = posOf(e) || absPos;
+  else { acc.x += e.movementX; acc.y += e.movementY; }
+});
+function onButton(e){
+  if (!controlling || e.button > 2) return;
+  e.preventDefault();
+  if (isOverlay()){ const p = posOf(e); if (!p) return; q.push(p); absPos = null; }
+  q.push({t: e.type === 'mousedown' ? 'md' : 'mu', b: e.button});
+  flush();
+}
+pad.addEventListener('mousedown', onButton);
+pad.addEventListener('mouseup', onButton);
+pad.addEventListener('contextmenu', e => e.preventDefault());
+pad.addEventListener('wheel', e => {
+  if (!controlling) return;
+  e.preventDefault();
+  const f = e.deltaMode === 1 ? 40 : (e.deltaMode === 2 ? 120 : 1.2);
+  q.push({t:'wh', dy: Math.round(-e.deltaY * f), dx: Math.round(e.deltaX * f)});
+}, {passive:false});
+function onKey(e){
+  if (!controlling) return;
+  e.preventDefault(); e.stopPropagation();
+  q.push({t: e.type === 'keydown' ? 'kd' : 'ku', c: e.code});
+  flush();
+}
+document.addEventListener('keydown', onKey, true);
+document.addEventListener('keyup', onKey, true);
+
+// ---------- 전송 ----------
+function send(obj){
+  const w = frame.contentWindow; if (!w || !joined) return;
+  if ($('mode').value === 'chat') w.postMessage({sendChat: JSON.stringify(obj)}, NINJA);
+  else w.postMessage({sendData: obj}, NINJA);
+}
+function flush(){
+  const ix = Math.trunc(acc.x), iy = Math.trunc(acc.y);
+  if (ix || iy){ q.push({t:'mv', dx:ix, dy:iy}); acc.x -= ix; acc.y -= iy; }
+  if (absPos){ q.push(absPos); absPos = null; }
+  if (!q.length) return;
+  send({rc: {k: pw, m: q}});
+  q = [];
+}
+setInterval(flush, 8);   // 마우스 이동은 약 8ms마다 묶어서 보냄
+setInterval(() => { if (joined) q.push({t:'ping', ts: performance.now()}); }, 1000);
+
+// ---------- 지연 표시 ----------
+window.addEventListener('message', e => {
+  if (e.origin !== NINJA || e.source !== frame.contentWindow) return;
+  const p = findKey(e.data, 'rcb');
+  if (p && p.t === 'cs'){  // 호스트 커서 모양을 내 마우스에 반영 (오버레이 방식)
+    if (typeof p.v === 'string' && /^[a-z-]+$/.test(p.v)) pad.style.cursor = p.v;
+    return;
+  }
+  if (p && p.t === 'pong'){
+    lastPong = Date.now();
+    if (p.w > 0 && p.h > 0){ hostW = p.w; hostH = p.h; }
+    const rtt = Math.round(performance.now() - p.ts);
+    $('lat').textContent = '입력 왕복 ' + rtt + 'ms';
+    $('hLat').textContent = rtt + ' ms';
+    $('st').textContent = '조작 연결됨';
+    return;
+  }
+  // VDO.Ninja 통계 응답에서 해상도 / FPS / 비트레이트 찾기
+  if (e.data && typeof e.data === 'object' && e.data.stats !== undefined){
+    const s = {}; scanStats(e.data.stats, s);
+    if (s.res) $('hRes').textContent = s.res;
+    if (s.fps != null) $('hFps').textContent = Math.round(s.fps);
+    if (s.kbps != null) $('hBit').textContent = s.kbps >= 1000 ? (s.kbps / 1000).toFixed(1) + ' Mbps' : Math.round(s.kbps) + ' kbps';
+    if (s.con){ const el = $('hCon'); el.textContent = s.con === 'relay' ? '중계 (느림)' : '직접 (P2P)'; el.className = s.con === 'relay' ? 'bad' : 'ok'; }
+    gotStats = true;
+  }
+});
+let gotStats = false;
+function scanStats(o, out, depth = 0){
+  if (!o || typeof o !== 'object' || depth > 6) return;
+  for (const [k, v] of Object.entries(o)){
+    const kl = k.toLowerCase();
+    if (typeof v === 'string' && /candidate|connection/.test(kl) && /^(relay|srflx|prflx|host)$/i.test(v.trim())){
+      if (!out.con || /relay/i.test(v)) out.con = v.trim().toLowerCase();
+    }
+    else if (typeof v === 'string' && /resolution/.test(kl) && /\d+\s*x\s*\d+/i.test(v)){ if (!out.res) out.res = v.replace(/\s/g, ''); }
+    else if (typeof v === 'number' && isFinite(v)){
+      if (out.fps == null && /(^fps$|frames_?per_?second|framerate|frame_rate)/.test(kl)) out.fps = v;
+      else if (out.kbps == null && /bitrate/.test(kl)) out.kbps = v;
+    }
+    else if (v && typeof v === 'object') scanStats(v, out, depth + 1);
+  }
+}
+function setStatus(text, cls){ const el = $('hSt'); el.textContent = text; el.className = cls; }
+setInterval(() => {
+  if (!joined) return;
+  const w = frame.contentWindow;
+  if (w) w.postMessage({getStats: true}, NINJA);   // 1초마다 통계 요청
+  if (lastPong && Date.now() - lastPong <= 3000) setStatus('연결됨', 'ok');
+  else if (lastPong){ setStatus('끊김', 'bad'); $('lat').textContent = '호스트 응답 없음'; $('hLat').textContent = '-'; }
+  else setStatus('연결 중', 'wait');
+  if (!gotStats && lastPong) $('hRes').textContent = hostW + '×' + hostH + ' (호스트)';
+}, 1000);
+</script>
+</body>
+</html>
