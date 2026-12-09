@@ -128,6 +128,7 @@
 </div>
 <div id="stage">
   <video id="vid" autoplay muted playsinline disablepictureinpicture></video>
+  <audio id="aud" autoplay></audio>
   <div id="pad"></div>
   <div id="hint" style="opacity:0"></div>
   <div id="hud">
@@ -142,8 +143,9 @@
     영상 버퍼 <b id="hJb">-</b> · 디코딩 <b id="hDec">-</b><br>
     인코딩(호스트) <b id="hEnc">-</b><br>
     화질 제한 <b id="hQlr">-</b><br>
+    소리 <b id="hAud">-</b><br>
     추정 화면 지연 <b id="hTot">-</b><br>
-    <span style="color:#888">RMOH v6</span>
+    <span style="color:#888">RMOH v6.1</span>
   </div>
 </div>
 <script>
@@ -316,9 +318,12 @@ async function connect(){
   dcC.onopen = () => { sendCfg(); if (controlling && isOverlay()) sendC({t:'cur', v:0}); };
   const tr = me.addTransceiver('video', {direction: 'recvonly'});
   setCodecs(tr);
+  me.addTransceiver('audio', {direction: 'recvonly'});   // 호스트 시스템 소리
   me.ontrack = e => {
     try { e.receiver.jitterBufferTarget = 0; } catch {}   // 영상 버퍼를 최소로 (가장 큰 지연 요인 중 하나)
     try { e.receiver.playoutDelayHint = 0; } catch {}
+    // 소리는 영상과 따로 재생: 같은 스트림으로 묶으면 브라우저가 소리에 맞춰 영상을 늦춤
+    if (e.track.kind === 'audio'){ $('aud').srcObject = new MediaStream([e.track]); playAudio(); return; }
     vid.srcObject = e.streams[0] || new MediaStream([e.track]);
     vid.play().catch(() => {});
   };
@@ -347,6 +352,8 @@ async function connect(){
   };
   send();
 }
+// 브라우저가 소리 자동 재생을 막으면 다음 클릭 때 다시 재생
+function playAudio(){ $('aud').play().catch(() => document.addEventListener('pointerdown', playAudio, {once: true})); }
 function closePc(){ if (pc){ try { pc.close(); } catch {} } pc = dcC = dcM = null; }
 
 async function onSignal(text){
@@ -552,9 +559,10 @@ function setStatus(text, cls){ const el = $('hSt'); el.textContent = text; el.cl
 async function pollStats(){
   if (!pc) return;
   const st = await pc.getStats();
-  let inb = null, pair = null, pairId = null;
+  let inb = null, pair = null, pairId = null, ia = null;
   st.forEach(r => {
     if (r.type === 'inbound-rtp' && r.kind === 'video') inb = r;
+    if (r.type === 'inbound-rtp' && r.kind === 'audio') ia = r;
     if (r.type === 'transport' && r.selectedCandidatePairId) pairId = r.selectedCandidatePairId;
   });
   if (pairId) pair = st.get(pairId);
@@ -594,6 +602,8 @@ async function pollStats(){
     }
     prevIn = inb;
   }
+  $('hAud').textContent = !ia || !ia.bytesReceived ? '없음 (호스트가 소리를 안 보냄)' : $('aud').paused ? '막힘 · 화면을 한 번 클릭하세요' : '재생 중';
+  $('hAud').className = ia && ia.bytesReceived && !$('aud').paused ? '' : 'bad';
   $('hRtt').textContent = ms(rtt);
   $('hJb').textContent = ms(jb);
   $('hDec').textContent = ms(dec);
