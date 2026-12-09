@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>RMOH v6 - 클라이언트 (조작하는 PC)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;800&family=IBM+Plex+Mono:wght@700&display=swap" rel="stylesheet">
+<style>
+  :root{--bg:#050608;--ice:#38bdf8;--ice2:#2563eb;--ice3:#7dd3fc;--line:rgba(255,255,255,.09);--mono:"IBM Plex Mono","Noto Sans KR",Consolas,monospace}
+  html,body{height:100%}
+  body{margin:0;display:flex;flex-direction:column;font-family:"Noto Sans KR",-apple-system,"Malgun Gothic",sans-serif;font-weight:700;background:var(--bg);color:#e5e7eb;overflow:hidden;-webkit-font-smoothing:antialiased}
+
+  /* 상단 바 — Specular-Beam Command Bar */
+  #bar{position:relative;flex:none;margin:8px 8px 6px;padding:7px 10px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;
+       border-radius:18px;background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.028));
+       box-shadow:0 10px 30px rgba(0,0,0,.78);z-index:10}
+  .grp{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+  .lbl{font:12.6px/1 var(--mono);font-weight:700;letter-spacing:.1em;color:#94a3b8}
+  #stat{white-space:normal;font:14.4px/1.4 var(--mono);font-weight:700;flex:1 1 220px;min-width:0}
+  #st{color:#fbbf24} #lat{color:var(--ice3)}
+
+  /* 입력칸 · 선택칸 · 버튼 — 캡슐 */
+  input,select,button{font-size:15.6px;line-height:1.2;font-family:inherit;font-weight:700;color:#f8fafc;outline:none}
+  input[type=text],input:not([type]),input[type=password],input[type=number],select{
+       padding:7px 12px;border-radius:999px;background:rgba(255,255,255,.045);border:1px solid var(--line);
+       box-shadow:inset 0 1px 0 rgba(255,255,255,.06);transition:border-color .25s,box-shadow .25s}
+  input:focus,select:focus{border-color:rgba(56,189,248,.6);box-shadow:0 0 0 3px rgba(56,189,248,.14)}
+  select option{background:#0b0c10;color:#e5e7eb}
+  #bar>button,#set button{padding:7px 16px;border-radius:999px;cursor:pointer;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);
+       box-shadow:inset 0 1px 0 rgba(255,255,255,.12);transition:transform .35s cubic-bezier(.34,1.56,.64,1),background .25s,box-shadow .25s}
+  #bar>button:hover:not(:disabled),#set button:hover{background:rgba(255,255,255,.11);transform:translateY(-1px)}
+  #bar>button:active:not(:disabled),#set button:active{transform:scale(.96)}
+  button.pri{background:linear-gradient(135deg,var(--ice2),var(--ice))!important;border-color:rgba(186,230,253,.4)!important;
+       box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 4px 16px rgba(37,99,235,.35)!important}
+  button:disabled{opacity:.38;cursor:default}
+
+  /* 조작 방식 / 전송 방식 — Segmented Capsule */
+  .segbox{position:relative;display:inline-flex;padding:3px;border-radius:999px;background:rgba(255,255,255,.04);border:1px solid var(--line)}
+  .segbox .thumb{position:absolute;top:3px;bottom:3px;border-radius:999px;background:linear-gradient(180deg,rgba(56,189,248,.24),rgba(37,99,235,.18));
+       box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 14px rgba(56,189,248,.22);transition:left .45s cubic-bezier(.34,1.56,.64,1),width .45s cubic-bezier(.34,1.56,.64,1)}
+  .segbox button{position:relative;padding:5px 12px;border:0;border-radius:999px;background:none;color:#94a3b8;cursor:pointer;transition:color .25s;white-space:nowrap}
+  .segbox button.on{color:#f0f9ff}
+  .segbox.dis{opacity:.45} .segbox.dis button{cursor:default}
+
+  /* 체크박스 — Fluid Toggle */
+  input[type=checkbox]{appearance:none;-webkit-appearance:none;flex:none;position:relative;width:38px;height:22px;margin:0;border-radius:999px;cursor:pointer;
+       background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);transition:background .35s,box-shadow .35s}
+  input[type=checkbox]::before{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
+       background:radial-gradient(circle at 35% 30%,#fff,#e6eaf2);box-shadow:0 2px 6px rgba(15,23,42,.45);transition:left .45s cubic-bezier(.34,1.56,.64,1)}
+  input[type=checkbox]:checked{background:linear-gradient(90deg,var(--ice2),var(--ice));border-color:rgba(186,230,253,.45);box-shadow:0 0 14px rgba(56,189,248,.35)}
+  input[type=checkbox]:checked::before{left:18px}
+
+  /* 슬라이더 */
+  input[type=range]{accent-color:var(--ice)}
+  input[type=range]:disabled{opacity:.4}
+
+  /* 화면 영역 */
+  #stage{position:relative;flex:1;min-height:0;width:100%;background:#000}
+  #stage:fullscreen{width:100vw;height:100vh}
+  #vid{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+  #pad{position:absolute;inset:0;pointer-events:none}
+
+  /* 설정창 */
+  #set{position:fixed;top:var(--barB,64px);right:10px;z-index:20;width:min(340px,calc(100vw - 20px));box-sizing:border-box;
+       max-height:calc(100vh - var(--barB,64px) - 10px);overflow:auto;padding:14px 16px;font-size:15.6px;display:none;
+       border-radius:18px;background:rgba(11,12,16,.86);border:1px solid var(--line);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);
+       box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 16px 40px rgba(0,0,0,.7)}
+  #set.open{display:block;animation:pop .4s cubic-bezier(.34,1.56,.64,1)}
+  @keyframes pop{from{opacity:0;transform:translateY(-6px) scale(.97)}}
+  #set .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:9px 0}
+  #set small{color:#71717a;display:block;line-height:1.5;font-size:13.8px}
+  #set b{font-weight:600;color:#f8fafc}
+  #brSlider{flex:1;min-width:120px} #brNum{width:80px}
+
+  /* 상태창 / 안내 */
+  #hud{position:absolute;right:12px;bottom:12px;z-index:5;min-width:160px;padding:9px 13px;pointer-events:none;
+       font:13.8px/1.7 var(--mono);font-weight:700;letter-spacing:.03em;color:#94a3b8;border-radius:14px;
+       background:rgba(5,6,8,.72);border:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+       box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 8px 24px rgba(0,0,0,.6)}
+  #hud b{color:#f8fafc;font-weight:700} .ok{color:var(--ice3)!important}.wait{color:#fbbf24!important}.bad{color:#f87171!important}
+  #hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);max-width:calc(100% - 24px);padding:8px 16px;pointer-events:none;
+        font-size:15.6px;border-radius:999px;background:rgba(5,6,8,.78);border:1px solid rgba(56,189,248,.28);color:#e0f2fe;
+        backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 0 18px rgba(56,189,248,.18);transition:opacity .4s}
+  #hud.off{display:none}
+</style>
+</head>
+<body>
+<div id="bar">
+  <span class="grp"><span class="lbl">방 이름</span><input id="room" size="12"></span>
+  <span class="grp"><span class="lbl">비밀번호</span><input id="pw" type="password" size="12"></span>
+  <button id="join" class="pri">접속</button>
+  <button id="ctl" class="pri" disabled>조작 시작</button>
+  <span class="grp"><span class="lbl">조작 방식</span><select id="cmode" class="seg"><option value="overlay">오버레이 (빠름)</option><option value="lock">마우스 잠금 (게임용)</option></select></span>
+  <button id="setBtn">설정</button>
+  <span id="stat"><span id="st">대기 중</span> <span id="lat"></span></span>
+</div>
+<div id="set">
+  <label class="row"><input type="checkbox" id="hudOn" checked> <b>상태 표시 (오른쪽 아래)</b></label>
+  <div class="row"><b>화질 방식</b>
+    <select id="qmode"><option value="detail">선명 (글자·작업용)</option><option value="motion">부드러움 (게임·영상용)</option></select>
+  </div>
+  <div class="row">FPS <select id="fps"><option value="60">60</option><option value="30">30</option></select>
+    코덱 <select id="codec"><option value="auto">자동</option><option value="h265">H.265</option><option value="h264">H.264</option><option value="vp8">VP8</option><option value="vp9">VP9</option><option value="av1">AV1</option></select>
+  </div>
+  <small>자동 = H.265(하드웨어 있을 때) → H.264 → VP8 → VP9 순서. 코덱을 바꾸면 2~3초 다시 연결돼요. 나머지는 바로 적용돼요.</small>
+  <div class="row">해상도
+    <select id="scale">
+      <option value="100">원본 그대로</option><option value="75">75%</option>
+      <option value="50">50% (빠름)</option><option value="auto">창 크기에 맞춤</option>
+    </select>
+  </div>
+  <div class="row"><b>비트레이트</b> <label><input type="checkbox" id="brAuto" checked> 자동</label></div>
+  <div class="row">
+    <input type="range" id="brSlider" min="0" max="1000" step="1">
+    <input type="number" id="brNum" min="0.5" max="60" step="0.1"> Mbps
+  </div>
+  <small>0.5 ~ 60 Mbps. 네트워크가 못 따라가면 브라우저가 알아서 낮춰요.</small>
+  <div class="row"><button id="diagBtn" type="button">네트워크 진단</button></div>
+  <small id="diag" style="white-space:pre-line;color:#7dd3fc"></small>
+  <div class="row"><b>중계(TURN) 서버</b> <small style="display:inline">선택 · 직접 연결이 막힐 때만</small></div>
+  <div class="row"><input id="turnUrl" placeholder="turns:주소:443?transport=tcp" style="flex:1;min-width:0"></div>
+  <div class="row"><input id="turnUser" placeholder="사용자" style="flex:1;min-width:0"><input id="turnPass" type="password" placeholder="비밀번호" style="flex:1;min-width:0"></div>
+  <div class="row" style="justify-content:flex-end;margin-bottom:0">
+    <span id="setMsg" style="color:#8cf;font-size:14.4px"></span><button id="apply">적용</button>
+  </div>
+</div>
+<div id="stage">
+  <video id="vid" autoplay muted playsinline disablepictureinpicture></video>
+  <div id="pad"></div>
+  <div id="hint" style="opacity:0"></div>
+  <div id="hud">
+    상태 <b id="hSt" class="wait">대기 중</b><br>
+    연결 방식 <b id="hCon">-</b><br>
+    해상도 <b id="hRes">-</b> · <b id="hFps">-</b>fps<br>
+    비트레이트 <b id="hBit">-</b><br>
+    코덱 <b id="hCodec">-</b><br>
+    네트워크 왕복 <b id="hRtt">-</b><br>
+    입력 왕복 <b id="hLat">-</b><br>
+    영상 버퍼 <b id="hJb">-</b> · 디코딩 <b id="hDec">-</b><br>
+    인코딩(호스트) <b id="hEnc">-</b><br>
+    화질 제한 <b id="hQlr">-</b><br>
+    추정 화면 지연 <b id="hTot">-</b><br>
+    <span style="color:#888">RMOH v6</span>
+  </div>
+</div>
+<script>
+// ===== 신호 교환 (ntfy.sh 공개 중계, 내용은 비밀번호로 암호화 · host.html과 같은 코드) =====
+const SIG = 'https://ntfy.sh/';
+const ICE = [{urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478']}];
+const enc = new TextEncoder();
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+async function sigKeys(room, pw){
+  const topic = 'rmoh6_' + hex(await crypto.subtle.digest('SHA-256', enc.encode('topic|' + room + '|' + pw))).slice(0, 40);
+  const base = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({name:'PBKDF2', salt: enc.encode('rmoh6|' + room), iterations: 200000, hash:'SHA-256'},
+                                            base, {name:'AES-GCM', length:256}, false, ['encrypt', 'decrypt']);
+  return {topic, key};
+}
+const pipe = (data, ts) => new Response(new Blob([data]).stream().pipeThrough(ts)).arrayBuffer();
+async function seal(key, obj){
+  const z = await pipe(JSON.stringify(obj), new CompressionStream('deflate'));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM', iv}, key, z));
+  let s = ''; for (const b of iv) s += String.fromCharCode(b); for (const b of ct) s += String.fromCharCode(b);
+  return btoa(s);
+}
+async function unseal(key, txt){
+  try {
+    const all = Uint8Array.from(atob(txt), c => c.charCodeAt(0));
+    const z = await crypto.subtle.decrypt({name:'AES-GCM', iv: all.slice(0, 12)}, key, all.slice(12));
+    return JSON.parse(new TextDecoder().decode(await pipe(z, new DecompressionStream('deflate'))));
+  } catch { return null; }
+}
+function sigListen(topic, onText){
+  const es = new EventSource(SIG + topic + '/sse');
+  es.onmessage = e => { try { const d = JSON.parse(e.data); if (d.event === 'message' && d.message) onText(d.message); } catch {} };
+  return es;
+}
+async function sigSend(topic, text){
+  if (text.length > 3900) throw new Error('신호 메시지가 너무 커요 (' + text.length + '자)');
+  await fetch(SIG + topic + '?cache=no&firebase=no', {method:'POST', body: text});
+}
+function iceDone(pc, ms = 2500){
+  return new Promise(r => {
+    if (pc.iceGatheringState === 'complete') return r();
+    pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && r());
+    setTimeout(r, ms);
+  });
+}
+
+const $ = id => document.getElementById(id);
+const vid = $('vid'), pad = $('pad'), stage = $('stage');
+let joined = false, controlling = false, kbLocked = false, pw = '';
+let pc = null, dcC = null, dcM = null, keys = null, es = null, sid = '', connCodec = '';
+let seq = 0, tot = {x:0, y:0}, lastAbs = '', lastPong = 0, hintTimer = 0, pingRtt = null, host = {};
+const isOverlay = () => $('cmode').value === 'overlay';
+
+// ---------- 세그먼트 캡슐 (select를 버튼 묶음으로 보여줌) ----------
+document.querySelectorAll('select.seg').forEach(sel => {
+  const box = document.createElement('span'); box.className = 'segbox';
+  const th = document.createElement('i'); th.className = 'thumb'; box.append(th);
+  const btns = [...sel.options].map(o => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = o.text;
+    b.onclick = () => { if (sel.disabled) return; sel.value = o.value; sel.dispatchEvent(new Event('change')); paint(); };
+    box.append(b); return b;
+  });
+  function paint(){
+    const i = Math.max(0, sel.selectedIndex), b = btns[i];
+    btns.forEach((x, j) => x.classList.toggle('on', j === i));
+    th.style.left = b.offsetLeft + 'px'; th.style.width = b.offsetWidth + 'px';
+    box.classList.toggle('dis', sel.disabled);
+  }
+  sel.style.display = 'none'; sel.after(box);
+  new MutationObserver(paint).observe(sel, {attributes: true});
+  new ResizeObserver(paint).observe(box); paint();
+});
+// 상단 바 높이가 바뀌면(줄바꿈) 설정창 위치도 맞춤
+new ResizeObserver(() => document.documentElement.style.setProperty('--barB', ($('bar').getBoundingClientRect().bottom + 8) + 'px')).observe($('bar'));
+try { $('room').value = localStorage.getItem('rc_room') || ''; } catch {}
+
+// 영상이 화면 안에 실제로 그려진 영역 (검은 여백 제외)
+function videoRect(){
+  const r = stage.getBoundingClientRect(), a = (vid.videoWidth || 16) / (vid.videoHeight || 9);
+  let w = r.width, h = r.width / a;
+  if (h > r.height){ h = r.height; w = h * a; }
+  return {left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, w, h};
+}
+function posOf(e){
+  const v = videoRect();
+  const x = (e.clientX - v.left) / v.w, y = (e.clientY - v.top) / v.h;
+  if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+  return {x: +x.toFixed(5), y: +y.toFixed(5)};
+}
+
+function hint(text, ms = 3000){
+  const h = $('hint'); h.textContent = text; h.style.opacity = 1;
+  clearTimeout(hintTimer); if (ms) hintTimer = setTimeout(() => h.style.opacity = 0, ms);
+}
+// ---------- 접속 ----------
+$('join').onclick = async () => {
+  const room = $('room').value.trim();
+  pw = $('pw').value;
+  if (!/^[A-Za-z0-9_]{4,30}$/.test(room)) return alert('방 이름은 영어/숫자 4~30자로 해 주세요.');
+  if (pw.length < 6) return alert('비밀번호는 6자 이상이에요.');
+  try { localStorage.setItem('rc_room', room); } catch {}
+  $('join').disabled = true;
+  $('st').textContent = '준비 중...';
+  try {
+    keys = await sigKeys(room, pw);
+    if (es) es.close();
+    es = sigListen(keys.topic, onSignal);
+    es.onerror = () => { if (!pc || pc.connectionState !== 'connected') $('st').textContent = '신호 서버(ntfy.sh)에 연결 중... 계속 안 되면 이 네트워크가 막고 있을 수 있어요'; };
+    joined = true;
+    $('ctl').disabled = false;
+    connect().catch(e => $('st').textContent = '접속 오류: ' + e.message);
+  } catch (e) { $('st').textContent = '접속 준비 실패 (브라우저가 지원하지 않는 기능일 수 있어요): ' + e.message; }
+  $('join').disabled = false;
+};
+
+// 네트워크 진단: 외부 STUN 두 곳에 UDP로 물어서, UDP가 막혔는지 / 대칭형 NAT인지 판별
+$('diagBtn').onclick = async () => {
+  const out = $('diag');
+  out.textContent = '진단 중... (최대 6초)';
+  const t = new RTCPeerConnection({iceServers: [{urls: 'stun:stun.l.google.com:19302'}, {urls: 'stun:stun.cloudflare.com:3478'}]});
+  const c = [];
+  t.onicecandidate = e => { if (e.candidate && e.candidate.candidate) c.push(e.candidate); };
+  t.createDataChannel('x');
+  await t.setLocalDescription(await t.createOffer());
+  await iceDone(t, 6000);
+  t.close();
+  // Chrome은 두 서버가 같은 주소를 돌려주면 후보를 하나로 합침 → 포트가 여러 개일 때만 대칭형 NAT
+  const sr = c.filter(x => x.type === 'srflx'), ports = new Set(sr.map(x => x.port));
+  let v;
+  if (!sr.length) v = '결과: UDP 막힘 → 호스트에서 TCP 443 중계 서버를 돌려야 함';
+  else if (ports.size > 1) v = '결과: UDP 됨 · 대칭형 NAT → 호스트 쪽 UDP 포트를 고정·개방하면 직접 연결 가능';
+  else v = '결과: UDP 됨 · 일반 NAT → 호스트 쪽 UDP 포트 개방으로 직접 연결 가능성 높음';
+  out.textContent = v + '\n세부: ' + (sr.map(x => (x.url || '?').replace(/^stun:/, '') + '→' + x.port).join(', ') || '응답 없음')
+                    + ' · 후보 ' + [...new Set(c.map(x => x.type + '/' + x.protocol))].join(', ');
+};
+
+// 선택: 중계(TURN) 서버. 직접 연결이 막힌 네트워크에서만 필요
+function turnServer(){
+  const url = $('turnUrl').value.trim();
+  return url ? {urls: url.split(/\s*,\s*/), username: $('turnUser').value, credential: $('turnPass').value} : null;
+}
+const FORCE_RELAY = new URLSearchParams(location.search).has('relay');   // 시험용: 중계 경로만 사용
+let hostInfo = null, connId = 0;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function connect(){
+  closePc();
+  const my = ++connId;
+  sid = hex(crypto.getRandomValues(new Uint8Array(8)));
+  // 1) 호스트에 인사 → 호스트 정보(내장 중계 서버 주소) 받기. 호스트가 켜져 있는지도 여기서 확인됨
+  hostInfo = null;
+  for (let i = 0; !hostInfo; i++){
+    if (my !== connId) return;
+    $('st').textContent = i < 4 ? '호스트 찾는 중...' : '호스트 응답 없음: 호스트에서 송출 중인지, 방 이름·비밀번호가 같은지 확인하세요 (계속 시도 중)';
+    try { await sigSend(keys.topic, await seal(keys.key, {t:'hello', sid, ts: Date.now()})); }
+    catch (e) { $('st').textContent = '신호 전송 실패: ' + e.message; }
+    for (let w = 0; w < (i < 4 ? 20 : 60) && !hostInfo && my === connId; w++) await sleep(100);
+  }
+  if (my !== connId) return;
+  // 2) 연결: 직접 UDP → 직접 TCP → 호스트 내장 중계(TCP 443) → 설정의 외부 중계 순으로 브라우저가 알아서 고름
+  const turn = turnServer(), servers = [...ICE];
+  if (hostInfo.turn) servers.push(hostInfo.turn);
+  if (turn) servers.push(turn);
+  const me = pc = new RTCPeerConnection({iceServers: servers, iceTransportPolicy: FORCE_RELAY ? 'relay' : 'all'});
+  seq = 0; tot = {x:0, y:0}; lastAbs = ''; prevIn = null; host = {};
+  dcC = me.createDataChannel('c');                                         // 키·클릭: 순서·도착 보장
+  dcM = me.createDataChannel('m', {ordered: false, maxRetransmits: 0});    // 마우스 이동: 최신 것만 중요
+  dcC.onmessage = e => onHostMsg(e.data);
+  dcC.onopen = () => { sendCfg(); if (controlling && isOverlay()) sendC({t:'cur', v:0}); };
+  const tr = me.addTransceiver('video', {direction: 'recvonly'});
+  setCodecs(tr);
+  me.ontrack = e => {
+    try { e.receiver.jitterBufferTarget = 0; } catch {}   // 영상 버퍼를 최소로 (가장 큰 지연 요인 중 하나)
+    try { e.receiver.playoutDelayHint = 0; } catch {}
+    vid.srcObject = e.streams[0] || new MediaStream([e.track]);
+    vid.play().catch(() => {});
+  };
+  me.onconnectionstatechange = () => {
+    if (pc !== me) return;
+    const s = me.connectionState;
+    if (s === 'connected'){ $('st').textContent = controlling ? '조작 중' : '연결됨 · "조작 시작"을 누르세요'; }
+    else if (s === 'failed'){ $('st').textContent = '연결 실패 · 다시 연결 중...'; setTimeout(() => pc === me && connect(), 1000); }
+    else if (s === 'disconnected'){
+      $('st').textContent = '연결 불안정...';
+      setTimeout(() => { if (pc === me && me.connectionState === 'disconnected') connect(); }, 4000);
+    }
+  };
+  connCodec = $('codec').value;
+  await me.setLocalDescription(await me.createOffer());
+  $('st').textContent = '연결 주소 찾는 중...';
+  await iceDone(me);
+  if (pc !== me) return;
+  const text = await seal(keys.key, {t:'offer', sid, ts: Date.now(), sdp: me.localDescription.sdp, cfg: cfgObj(), turn});
+  let tries = 0;
+  const send = async () => {   // 호스트가 응답할 때까지 같은 요청을 다시 보냄 (호스트는 같은 요청을 한 번만 처리)
+    if (pc !== me || me.remoteDescription) return;
+    $('st').textContent = '호스트에 접속 요청 중...';
+    try { await sigSend(keys.topic, text); } catch (e) { $('st').textContent = '신호 전송 실패: ' + e.message; }
+    setTimeout(send, tries++ < 5 ? 2000 : 6000);
+  };
+  send();
+}
+function closePc(){ if (pc){ try { pc.close(); } catch {} } pc = dcC = dcM = null; }
+
+async function onSignal(text){
+  const m = await unseal(keys.key, text);
+  if (m && m.t === 'info' && m.sid === sid){ hostInfo = m; return; }
+  if (!m || m.t !== 'answer' || m.sid !== sid || !pc || pc.remoteDescription) return;
+  try { await pc.setRemoteDescription({type: 'answer', sdp: m.sdp}); $('st').textContent = '연결 맺는 중...'; }
+  catch (e) { $('st').textContent = '연결 오류: ' + e.message; }
+}
+
+// 코덱 우선순위 (내 브라우저가 실제로 풀 수 있는 것 중에서)
+function setCodecs(tr){
+  if (!tr.setCodecPreferences || !RTCRtpReceiver.getCapabilities) return;
+  const caps = RTCRtpReceiver.getCapabilities('video').codecs;
+  const want = $('codec').value.toUpperCase();
+  // H.265는 하드웨어 인코딩·디코딩이 있을 때만 목록에 나옴 → 있으면 가장 빠름
+  const order = ['H265', 'H264', 'VP8', 'VP9', 'AV1'];
+  if (want !== 'AUTO') order.unshift(want);
+  const name = c => c.mimeType.split('/')[1].toUpperCase();
+  const rank = c => order.indexOf(name(c));
+  const prof = c => /42e01f/.test(c.sdpFmtpLine || '') ? 0 : /42001f/.test(c.sdpFmtpLine || '') ? 1 : 2;   // 하드웨어 인코더가 잘 받는 H.264 먼저
+  const main = caps.filter(c => rank(c) >= 0 && !/packetization-mode=0/.test(c.sdpFmtpLine || ''))
+                   .sort((a, b) => rank(a) - rank(b) || prof(a) - prof(b));
+  try { tr.setCodecPreferences([...main, ...caps.filter(c => /rtx/i.test(c.mimeType))]); } catch {}
+}
+
+// ---------- 화질 / 지연 설정 ----------
+const BR_MIN = 500, BR_MAX = 60000;   // kbps (0.5 ~ 60 Mbps)
+const sliderToKbps = s => Math.round(BR_MIN * Math.pow(BR_MAX / BR_MIN, s / 1000));   // 로그 눈금
+const kbpsToSlider = k => Math.round(1000 * Math.log(k / BR_MIN) / Math.log(BR_MAX / BR_MIN));
+let brKbps = 8000;
+
+function loadSettings(){
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem('rc_set') || '{}'); } catch {}
+  for (const k of ['qmode', 'fps', 'codec', 'scale', 'turnUrl', 'turnUser', 'turnPass']) if (s[k]) $(k).value = s[k];
+  if (typeof s.brAuto === 'boolean') $('brAuto').checked = s.brAuto;
+  if (s.br >= BR_MIN && s.br <= BR_MAX) brKbps = s.br;
+  if (typeof s.hud === 'boolean') $('hudOn').checked = s.hud;
+  $('hud').classList.toggle('off', !$('hudOn').checked);
+  syncBr();
+}
+function saveSettings(){
+  try { localStorage.setItem('rc_set', JSON.stringify({qmode: $('qmode').value, fps: $('fps').value, codec: $('codec').value,
+                                                         scale: $('scale').value, brAuto: $('brAuto').checked, br: brKbps,
+                                                         hud: $('hudOn').checked, turnUrl: $('turnUrl').value,
+                                                         turnUser: $('turnUser').value, turnPass: $('turnPass').value})); } catch {}
+}
+function syncBr(from){
+  if (from !== 'slider') $('brSlider').value = kbpsToSlider(brKbps);
+  if (from !== 'num') $('brNum').value = +(brKbps / 1000).toFixed(1);
+  const off = $('brAuto').checked;
+  $('brSlider').disabled = off; $('brNum').disabled = off;
+}
+$('brSlider').oninput = () => { brKbps = sliderToKbps(+$('brSlider').value); syncBr('slider'); };
+$('brNum').onchange = () => {
+  let m = parseFloat($('brNum').value);
+  if (!isFinite(m)) m = brKbps / 1000;
+  brKbps = Math.min(BR_MAX, Math.max(BR_MIN, Math.round(m * 1000)));
+  syncBr();
+};
+$('brAuto').onchange = () => syncBr();
+$('hudOn').onchange = () => { $('hud').classList.toggle('off', !$('hudOn').checked); saveSettings(); };   // 바로 적용
+$('setBtn').onclick = () => $('set').classList.toggle('open');
+
+// 호스트에 보내는 화질 설정 (연결 중에도 바로 바뀜)
+function cfgObj(){
+  const dpr = window.devicePixelRatio || 1;
+  return {br: $('brAuto').checked ? 0 : brKbps, scale: $('scale').value, codec: $('codec').value, fps: +$('fps').value, hint: $('qmode').value,
+          vw: Math.round(stage.clientWidth * dpr), vh: Math.round(stage.clientHeight * dpr)};
+}
+function sendCfg(){ sendC({t:'cfg', ...cfgObj()}); }
+let rsTimer = 0;   // "창 크기에 맞춤"이면 창 크기가 바뀔 때 호스트 해상도도 맞춤
+new ResizeObserver(() => { clearTimeout(rsTimer); rsTimer = setTimeout(() => $('scale').value === 'auto' && sendCfg(), 300); }).observe(stage);
+$('apply').onclick = () => {
+  saveSettings();
+  if (!joined){ $('setMsg').textContent = '저장됨 (접속할 때 적용돼요)'; return; }
+  if ($('codec').value !== connCodec){
+    if (controlling) stopControl();
+    connect();
+    $('setMsg').textContent = '코덱 변경: 다시 연결 중...';
+  } else { sendCfg(); $('setMsg').textContent = '적용됨'; }
+  setTimeout(() => $('setMsg').textContent = '', 3000);
+};
+loadSettings();
+
+// ---------- 조작 모드 들어가기/나가기 ----------
+$('ctl').onclick = enterControl;
+async function enterControl(){
+  try { await stage.requestFullscreen(); } catch {}
+  kbLocked = false;
+  try { if (navigator.keyboard && navigator.keyboard.lock){ await navigator.keyboard.lock(); kbLocked = true; } } catch {}
+  pad.style.pointerEvents = 'auto';
+  // 다른 요소에 포커스가 남아 있으면 키 입력이 빠짐 → 포커스를 pad로 가져옴
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  pad.tabIndex = -1; pad.focus();
+  $('cmode').disabled = true;
+  if (isOverlay()){
+    controlling = true;
+    sendC({t:'cur', v:0});   // 호스트 커서 숨기기 (커서 두 개 방지)
+    hint(kbLocked ? '조작 중 · 나가려면 Esc를 2초 길게 누르세요' : '조작 중 · 나가려면 Esc를 누르세요 (키 잠금 실패: Alt+Tab, Win 키는 내 PC에서 먼저 처리돼요)', 4000);
+  } else lockPointer();
+}
+function stopControl(){
+  if (!controlling && pad.style.pointerEvents !== 'auto') return;
+  controlling = false; pad.style.cursor = '';
+  sendC({t:'rel'}); sendC({t:'cur', v:1});
+  pad.style.pointerEvents = 'none';
+  $('cmode').disabled = false;
+  try { navigator.keyboard && navigator.keyboard.unlock(); } catch {}
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  hint('조작이 꺼졌어요');
+}
+async function lockPointer(){
+  try { await pad.requestPointerLock({unadjustedMovement: true}); }
+  catch { try { await pad.requestPointerLock(); } catch { hint('화면을 한 번 클릭하면 조작이 시작돼요', 0); } }
+}
+pad.addEventListener('mousedown', e => { if (!controlling && !isOverlay()){ e.preventDefault(); lockPointer(); } });
+
+document.addEventListener('pointerlockchange', () => {
+  if (isOverlay()) return;
+  if (document.pointerLockElement === pad){
+    controlling = true;
+    hint(kbLocked ? '조작 중 · 나가려면 Esc를 2초 길게 누르세요' : '조작 중 · 나가려면 Esc를 누르세요 (Alt+Tab, Win 키는 내 PC에서 먼저 처리될 수 있어요)', 4000);
+  } else stopControl();
+});
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement) return;
+  if (document.pointerLockElement) document.exitPointerLock(); else stopControl();
+});
+window.addEventListener('blur', () => sendC({t:'rel'}));
+window.addEventListener('beforeunload', () => sendC({t:'rel'}));
+
+// ---------- 입력 수집 (이벤트가 오는 즉시 보냄, 모아 보내지 않음) ----------
+// pointerrawupdate: 화면 갱신(최대 16ms)을 기다리지 않고 마우스 하드웨어 신호마다 옴
+pad.addEventListener('onpointerrawupdate' in window ? 'pointerrawupdate' : 'pointermove', e => {
+  if (!controlling) return;
+  if (isOverlay()){
+    const p = posOf(e); if (!p) return;
+    const k = p.x + ',' + p.y; if (k === lastAbs) return; lastAbs = k;
+    sendM({t:'ma', s: ++seq, x: p.x, y: p.y});
+  } else {
+    tot.x += e.movementX; tot.y += e.movementY;   // 누적값을 보내서 패킷이 빠져도 움직임이 안 사라짐
+    sendM({t:'mr', s: ++seq, x: Math.round(tot.x), y: Math.round(tot.y)});
+  }
+});
+function onButton(e){
+  if (!controlling || e.button > 2) return;
+  e.preventDefault();
+  const m = {t: e.type === 'mousedown' ? 'md' : 'mu', b: e.button};
+  if (isOverlay()){ const p = posOf(e); if (!p) return; Object.assign(m, {s: ++seq, x: p.x, y: p.y}); lastAbs = p.x + ',' + p.y; }
+  sendC(m);
+}
+pad.addEventListener('mousedown', onButton);
+pad.addEventListener('mouseup', onButton);
+pad.addEventListener('contextmenu', e => e.preventDefault());
+pad.addEventListener('wheel', e => {
+  if (!controlling) return;
+  e.preventDefault();
+  const f = e.deltaMode === 1 ? 40 : (e.deltaMode === 2 ? 120 : 1.2);
+  sendC({t:'wh', dy: Math.round(-e.deltaY * f), dx: Math.round(e.deltaX * f)});
+}, {passive:false});
+function onKey(e){
+  if (!controlling) return;
+  e.preventDefault(); e.stopPropagation();
+  sendC({t: e.type === 'keydown' ? 'kd' : 'ku', c: e.code});
+}
+document.addEventListener('keydown', onKey, true);
+document.addEventListener('keyup', onKey, true);
+
+// ---------- 전송 ----------
+function sendC(o){ if (dcC && dcC.readyState === 'open') dcC.send(JSON.stringify(o)); }
+let pendM = null, pendT = 0;
+function sendM(o){
+  if (!dcM || dcM.readyState !== 'open') return;
+  // 네트워크가 밀리면 오래된 이동을 쌓지 않고 최신 것 하나만 잠시 뒤에 보냄 (쌓이면 그만큼 지연됨)
+  if (dcM.bufferedAmount > 8192){
+    pendM = o;
+    if (!pendT) pendT = setTimeout(() => { pendT = 0; const x = pendM; pendM = null; if (x) sendM(x); }, 4);
+    return;
+  }
+  pendM = null;
+  dcM.send(JSON.stringify(o));
+}
+setInterval(() => sendC({t:'ping', ts: performance.now()}), 1000);   // 에이전트(검은 창)까지 갔다 오는 왕복
+
+// ---------- 호스트에서 온 신호 ----------
+function onHostMsg(data){
+  let p; try { p = JSON.parse(data); } catch { return; }
+  if (p.t === 'cs'){   // 호스트 커서 모양을 내 마우스에 반영 (오버레이 방식)
+    if (typeof p.v === 'string' && /^[a-z-]+$/.test(p.v)) pad.style.cursor = p.v;
+  } else if (p.t === 'pong' && typeof p.ts === 'number'){
+    lastPong = Date.now();
+    pingRtt = performance.now() - p.ts;
+  } else if (p.t === 'hs') host = p;
+}
+
+// ---------- 통계 / 지연 표시 ----------
+let prevIn = null;
+const QLR = {none: '없음', cpu: 'CPU 부족 (호스트)', bandwidth: '대역폭 부족', other: '기타'};
+const ms = v => v == null || !isFinite(v) ? '-' : (v < 10 ? v.toFixed(1) : Math.round(v)) + ' ms';
+function setStatus(text, cls){ const el = $('hSt'); el.textContent = text; el.className = cls; }
+async function pollStats(){
+  if (!pc) return;
+  const st = await pc.getStats();
+  let inb = null, pair = null, pairId = null;
+  st.forEach(r => {
+    if (r.type === 'inbound-rtp' && r.kind === 'video') inb = r;
+    if (r.type === 'transport' && r.selectedCandidatePairId) pairId = r.selectedCandidatePairId;
+  });
+  if (pairId) pair = st.get(pairId);
+  else st.forEach(r => { if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r; });
+  let rtt = null, jb = null, dec = null, fps = null;
+  if (pair){
+    if (pair.currentRoundTripTime != null) rtt = pair.currentRoundTripTime * 1000;
+    const l = st.get(pair.localCandidateId), r = st.get(pair.remoteCandidateId);
+    if (l && r){
+      const relay = l.candidateType === 'relay' || r.candidateType === 'relay', lan = l.candidateType === 'host' && r.candidateType === 'host';
+      const proto = (l.relayProtocol || l.protocol || '').toUpperCase();
+      // 호스트 내장 중계면 경로는 사실상 직행 (해외 중계 아님)
+      const viaHost = relay && hostInfo && hostInfo.turn && hostInfo.turn.urls.some(u => (l.url || '').includes(u.split(':')[1] + ':'));
+      const el = $('hCon');
+      el.textContent = (viaHost ? '호스트 직통 중계' : relay ? '외부 중계 (느림)' : lan ? '직접 · 같은 네트워크' : '직접 (P2P)') + ' ' + proto;
+      el.className = (relay && !viaHost) ? 'bad' : (proto === 'TCP' || viaHost) ? 'wait' : 'ok';
+    }
+  }
+  if (inb){
+    const c = inb.codecId && st.get(inb.codecId);
+    $('hCodec').textContent = (c ? c.mimeType.replace('video/', '') : '?') + (inb.decoderImplementation ? ' · ' + inb.decoderImplementation : '')
+                              + (host.impl ? ' ← ' + host.impl : '');
+    if (inb.frameWidth) $('hRes').textContent = inb.frameWidth + '×' + inb.frameHeight;
+    fps = inb.framesPerSecond;
+    $('hFps').textContent = fps != null ? Math.round(fps) : '-';
+    if (prevIn){
+      const dt = (inb.timestamp - prevIn.timestamp) / 1000, kbps = dt > 0 ? 8 * (inb.bytesReceived - prevIn.bytesReceived) / dt / 1000 : 0;
+      $('hBit').textContent = kbps >= 1000 ? (kbps / 1000).toFixed(1) + ' Mbps' : Math.round(kbps) + ' kbps';
+      const de = inb.jitterBufferEmittedCount - prevIn.jitterBufferEmittedCount;
+      if (de > 0) jb = 1000 * (inb.jitterBufferDelay - prevIn.jitterBufferDelay) / de;
+      const df = inb.framesDecoded - prevIn.framesDecoded;
+      if (df > 0) dec = 1000 * (inb.totalDecodeTime - prevIn.totalDecodeTime) / df;
+    }
+    prevIn = inb;
+  }
+  $('hRtt').textContent = ms(rtt);
+  $('hJb').textContent = ms(jb);
+  $('hDec').textContent = ms(dec);
+  $('hEnc').textContent = ms(host.enc);
+  $('hQlr').textContent = QLR[host.qlr] || host.qlr || '-';
+  $('hQlr').className = host.qlr && host.qlr !== 'none' ? 'bad' : '';
+  // 입력이 가는 시간 + 캡처 대기(반 프레임) + 인코딩 + 영상이 오는 시간 + 버퍼 + 디코딩 + 화면 표시(반 프레임)
+  if (pingRtt != null && rtt != null){
+    const frame = 1000 / +$('fps').value;   // 화면이 멈춰 있으면 실제 fps가 낮게 나오므로 설정값 기준
+    const total = pingRtt / 2 + frame / 2 + (host.enc || 0) + rtt / 2 + (jb || 0) + (dec || 0) + frame / 2;
+    $('hTot').textContent = '≈ ' + Math.round(total) + ' ms';
+    $('lat').textContent = `입력 왕복 ${Math.round(pingRtt)}ms · 화면 지연 ≈ ${Math.round(total)}ms`;
+  }
+}
+setInterval(() => {
+  if (!joined) return;
+  pollStats().catch(() => {});
+  const fresh = lastPong && Date.now() - lastPong <= 3000;
+  if (pc && pc.connectionState === 'connected' && fresh) setStatus('연결됨', 'ok');
+  else if (lastPong && !fresh){ setStatus('끊김', 'bad'); $('lat').textContent = '호스트 응답 없음'; }
+  else setStatus('연결 중', 'wait');
+  $('hLat').textContent = fresh ? ms(pingRtt) : '-';
+}, 1000);
+</script>
+</body>
+</html>
