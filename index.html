@@ -102,6 +102,7 @@
   </div>
   <div class="row">FPS <select id="fps"><option value="60">60</option><option value="30">30</option></select>
     코덱 <select id="codec"><option value="auto">자동</option><option value="h265">H.265</option><option value="h264">H.264</option><option value="vp8">VP8</option><option value="vp9">VP9</option><option value="av1">AV1</option></select>
+    내장 중계 <select id="relayT"><option value="auto">자동 (UDP 우선)</option><option value="tcp">TCP만</option></select>
   </div>
   <small>자동 = H.265(하드웨어 있을 때) → H.264 → VP8 → VP9 순서. 코덱을 바꾸면 2~3초 다시 연결돼요. 나머지는 바로 적용돼요.</small>
   <div class="row">해상도
@@ -137,6 +138,7 @@
     코덱 <b id="hCodec">-</b><br>
     네트워크 왕복 <b id="hRtt">-</b><br>
     입력 왕복 <b id="hLat">-</b><br>
+    패킷 손실 <b id="hLoss">-</b><br>
     영상 버퍼 <b id="hJb">-</b> · 디코딩 <b id="hDec">-</b><br>
     인코딩(호스트) <b id="hEnc">-</b><br>
     화질 제한 <b id="hQlr">-</b><br>
@@ -192,7 +194,7 @@ function iceDone(pc, ms = 2500){
 const $ = id => document.getElementById(id);
 const vid = $('vid'), pad = $('pad'), stage = $('stage');
 let joined = false, controlling = false, kbLocked = false, pw = '';
-let pc = null, dcC = null, dcM = null, keys = null, es = null, sid = '', connCodec = '';
+let pc = null, dcC = null, dcM = null, keys = null, es = null, sid = '', connCodec = '', connRelay = '';
 let seq = 0, tot = {x:0, y:0}, lastAbs = '', lastPong = 0, hintTimer = 0, pingRtt = null, host = {};
 const isOverlay = () => $('cmode').value === 'overlay';
 
@@ -303,7 +305,8 @@ async function connect(){
   if (my !== connId) return;
   // 2) 연결: 직접 UDP → 직접 TCP → 호스트 내장 중계(TCP 443) → 설정의 외부 중계 순으로 브라우저가 알아서 고름
   const turn = turnServer(), servers = [...ICE];
-  if (hostInfo.turn) servers.push(hostInfo.turn);
+  connRelay = $('relayT').value;   // UDP가 손실·흔들림이 심한 망이면 TCP만이 더 빠를 수 있음
+  if (hostInfo.turn) servers.push(connRelay === 'tcp' ? {...hostInfo.turn, urls: hostInfo.turn.urls.filter(u => u.includes('transport=tcp'))} : hostInfo.turn);
   if (turn) servers.push(turn);
   const me = pc = new RTCPeerConnection({iceServers: servers, iceTransportPolicy: FORCE_RELAY ? 'relay' : 'all'});
   seq = 0; tot = {x:0, y:0}; lastAbs = ''; prevIn = null; host = {};
@@ -379,7 +382,7 @@ let brKbps = 8000;
 function loadSettings(){
   let s = {};
   try { s = JSON.parse(localStorage.getItem('rc_set') || '{}'); } catch {}
-  for (const k of ['qmode', 'fps', 'codec', 'scale', 'turnUrl', 'turnUser', 'turnPass']) if (s[k]) $(k).value = s[k];
+  for (const k of ['qmode', 'fps', 'codec', 'relayT', 'scale', 'turnUrl', 'turnUser', 'turnPass']) if (s[k]) $(k).value = s[k];
   if (typeof s.brAuto === 'boolean') $('brAuto').checked = s.brAuto;
   if (s.br >= BR_MIN && s.br <= BR_MAX) brKbps = s.br;
   if (typeof s.hud === 'boolean') $('hudOn').checked = s.hud;
@@ -387,7 +390,7 @@ function loadSettings(){
   syncBr();
 }
 function saveSettings(){
-  try { localStorage.setItem('rc_set', JSON.stringify({qmode: $('qmode').value, fps: $('fps').value, codec: $('codec').value,
+  try { localStorage.setItem('rc_set', JSON.stringify({qmode: $('qmode').value, fps: $('fps').value, codec: $('codec').value, relayT: $('relayT').value,
                                                          scale: $('scale').value, brAuto: $('brAuto').checked, br: brKbps,
                                                          hud: $('hudOn').checked, turnUrl: $('turnUrl').value,
                                                          turnUser: $('turnUser').value, turnPass: $('turnPass').value})); } catch {}
@@ -421,10 +424,10 @@ new ResizeObserver(() => { clearTimeout(rsTimer); rsTimer = setTimeout(() => $('
 $('apply').onclick = () => {
   saveSettings();
   if (!joined){ $('setMsg').textContent = '저장됨 (접속할 때 적용돼요)'; return; }
-  if ($('codec').value !== connCodec){
+  if ($('codec').value !== connCodec || $('relayT').value !== connRelay){
     if (controlling) stopControl();
     connect();
-    $('setMsg').textContent = '코덱 변경: 다시 연결 중...';
+    $('setMsg').textContent = '코덱·중계 변경: 다시 연결 중...';
   } else { sendCfg(); $('setMsg').textContent = '적용됨'; }
   setTimeout(() => $('setMsg').textContent = '', 3000);
 };
@@ -584,6 +587,10 @@ async function pollStats(){
       if (de > 0) jb = 1000 * (inb.jitterBufferDelay - prevIn.jitterBufferDelay) / de;
       const df = inb.framesDecoded - prevIn.framesDecoded;
       if (df > 0) dec = 1000 * (inb.totalDecodeTime - prevIn.totalDecodeTime) / df;
+      // 손실률 · 재전송 요청(NACK) 수 / 초: 손실이 있으면 브라우저가 재전송을 기다리느라 영상 버퍼를 키움
+      const lost = inb.packetsLost - prevIn.packetsLost, got = inb.packetsReceived - prevIn.packetsReceived;
+      const nack = (inb.nackCount || 0) - (prevIn.nackCount || 0);
+      $('hLoss').textContent = (got + lost > 0 ? (100 * Math.max(lost, 0) / (got + lost)).toFixed(1) : '0') + '% · 재요청 ' + Math.round(nack / dt) + '/s';
     }
     prevIn = inb;
   }
