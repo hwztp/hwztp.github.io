@@ -484,7 +484,7 @@ async function fastOpen(info){
   const s = await wt.createBidirectionalStream();
   const F = {wt, w: s.writable.getWriter(), dw: wt.datagrams.writable.getWriter(), frames: new Map(), last: -1, dec: null, kfAt: 0,
              cn: 0, pend: new Map(), off: null, offRtt: 1e9, srv: {}, prev: null,
-             st: {out: 0, lost: 0, rec: 0, bytes: 0, decMs: 0, decN: 0, lat: 0, latN: 0}};
+             st: {out: 0, lost: 0, rec: 0, bytes: 0, decMs: 0, decN: 0, lat: 0, latN: 0, skip: 0, drawMs: 0}};
   F.send = o => F.w.write(enc.encode(JSON.stringify(o) + '\n')).catch(() => {});
   F.sendD = o => F.dw.write(enc.encode(JSON.stringify(o))).catch(() => {});
   F.send({t: 'auth', k: info.token, cfg: cfgObj()});
@@ -574,7 +574,7 @@ function fastDecode(F, data, key, ts){
       return;
     }
     F.dec = new VideoDecoder({output: fr => fastDraw(F, fr), error: () => { F.dec = null; }});
-    F.dec.configure({codec: VCODEC, optimizeForLatency: true});
+    F.dec.configure({codec: VCODEC, optimizeForLatency: true, hardwareAcceleration: F.hw || 'no-preference'});
   }
   const id = ++F.cn;
   if (F.pend.size > 120) F.pend.clear();
@@ -582,9 +582,13 @@ function fastDecode(F, data, key, ts){
   try { F.dec.decode(new EncodedVideoChunk({type: key ? 'key' : 'delta', timestamp: id, data})); } catch { F.dec = null; }
 }
 function fastDraw(F, fr){
-  if (cv.width !== fr.displayWidth || cv.height !== fr.displayHeight){ cv.width = fr.displayWidth; cv.height = fr.displayHeight; }
-  cx.drawImage(fr, 0, 0);
   const p = F.pend.get(fr.timestamp); F.pend.delete(fr.timestamp);
+  // 뒤에 더 새 프레임이 디코더에서 나오는 중이면 이건 그리지 않고 버림 (그리기가 느린 PC에서 밀림이 쌓이지 않게)
+  if (F.pend.size > 1){ fr.close(); F.st.skip++; return; }
+  if (cv.width !== fr.displayWidth || cv.height !== fr.displayHeight){ cv.width = fr.displayWidth; cv.height = fr.displayHeight; }
+  const t1 = performance.now();
+  cx.drawImage(fr, 0, 0);
+  F.st.drawMs += performance.now() - t1;
   fr.close();
   F.st.out++;
   if (!p) return;
@@ -601,12 +605,20 @@ function fastHud(){   // 상태창 + 호스트에 1초마다 수신 상태 보�
   F.prev = {...s, t: now};
   const fps = d('out') / dt, kbps = 8 * d('bytes') / dt / 1000, dec = d('decN') ? d('decMs') / d('decN') : null, lat = d('latN') ? d('lat') / d('latN') : null;
   $('hCon').textContent = '고속 직통 · WebTransport UDP'; $('hCon').className = 'ok';
-  $('hCodec').textContent = 'H264 · WebCodecs ← NVENC';
+  // 디코딩이 밀리기 시작하면(평균 150ms 넘음) 쌓인 걸 버리고 새 키프레임부터 다시. 처음 한 번은 하드웨어/소프트웨어 디코더를 바꿔 봄
+  if (dec != null && dec > 150 && now - (F.resetAt || 0) > 4000){
+    F.resetAt = now;
+    if (!F.hwTried){ F.hwTried = 1; F.hw = F.hw === 'prefer-software' ? 'prefer-hardware' : 'prefer-software'; }
+    try { F.dec && F.dec.close(); } catch {}
+    F.dec = null; F.pend.clear(); F.kfAt = 0;
+  }
+  $('hCodec').textContent = 'H264 · WebCodecs(' + ({'prefer-software': '소프트웨어', 'prefer-hardware': '하드웨어'}[F.hw] || '자동') + ') ← NVENC';
   $('hRes').textContent = cv.width + '×' + cv.height; $('hFps').textContent = Math.round(fps);
   $('hBit').textContent = (kbps >= 1000 ? (kbps / 1000).toFixed(1) + ' Mbps' : Math.round(kbps) + ' kbps')
                           + (F.srv.br ? ` (목표 ${(F.srv.br / 1000).toFixed(1)}${F.srv.auto ? ' 자동' : ''})` : '');
   $('hLoss').textContent = `놓친 프레임 ${d('lost')} · FEC 복구 ${d('rec')}` + (F.srv.fec ? ` · 여분 1/${F.srv.fec}` : '');
-  $('hJb').textContent = '0 ms (버퍼 없음)'; $('hDec').textContent = ms(dec);
+  const out = d('out');
+  $('hJb').textContent = `그리기 ${out ? (d('drawMs') / out).toFixed(1) : '-'} ms · 밀려서 버림 ${d('skip')}`; $('hDec').textContent = ms(dec);
   $('hEnc').textContent = 'NVENC (초저지연)'; $('hQlr').textContent = F.srv.drops ? '호스트 대기열 버림 ' + F.srv.drops : '없음';
   $('hQlr').className = F.srv.drops ? 'bad' : '';
   if (lat != null){
