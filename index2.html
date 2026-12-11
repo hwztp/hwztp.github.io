@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>SRMOH v2 - 클라이언트 (조작하는 PC)</title>
+<title>SRMOH v3 - 클라이언트 (조작하는 PC)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;800&family=IBM+Plex+Mono:wght@700&display=swap" rel="stylesheet">
@@ -58,8 +58,8 @@
   /* 화면 영역 */
   #stage{position:relative;flex:1;min-height:0;width:100%;background:#000}
   #stage:fullscreen{width:100vw;height:100vh}
-  #vid,#cv{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
-  #cv{display:none}
+  #vid,#cv,#fv{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+  #cv,#fv{display:none}
   #pad{position:absolute;inset:0;pointer-events:none}
 
   /* 설정창 */
@@ -148,6 +148,7 @@
 <div id="stage">
   <video id="vid" autoplay muted playsinline disablepictureinpicture></video>
   <canvas id="cv"></canvas>
+  <video id="fv" autoplay muted playsinline disablepictureinpicture></video>
   <audio id="aud" autoplay muted></audio>
   <div id="pad"></div>
   <div id="hint" style="opacity:0"></div>
@@ -165,7 +166,7 @@
     화질 제한 <b id="hQlr">-</b><br>
     소리 <b id="hAud">-</b><br>
     추정 화면 지연 <b id="hTot">-</b><br>
-    <span style="color:#888">SRMOH v2</span>
+    <span style="color:#888">SRMOH v3</span>
   </div>
 </div>
 <script>
@@ -468,32 +469,43 @@ function closePc(){ if (pc){ try { pc.close(); } catch {} } pc = dcC = dcM = dcF
 // ---------- 고속 경로: WebTransport 데이터그램 → FEC 복구 → WebCodecs(H.264) → 캔버스 ----------
 // 호스트 fast_stream.py와 같은 형식: 머리 16바이트(프레임 번호, 조각 번호, 데이터 조각 수, 패리티 수, 플래그, 서버 시각, 길이) + 조각 1000바이트
 const VH = 16, VCH = 1000, VCODEC = 'avc1.64002a';
-const cv = $('cv');
+const cv = $('cv'), cx = cv.getContext('2d', {alpha: false, desynchronized: true});   // desynchronized: 화면 합성을 덜 기다림 (지원하는 곳만)
 let fast = null, fastFailAt = 0, connPath = '', fastW = 0, fastH = 0;
+const fv = $('fv');
 async function fastUsable(){
   if (!hostInfo || !hostInfo.wt || $('path').value !== 'fast' || !window.WebTransport || !window.VideoDecoder) return false;
-  if (!window.Worker || !(vw || 'transferControlToOffscreen' in cv)) return false;   // 디코딩·그리기는 Worker + OffscreenCanvas
   if (Date.now() - fastFailAt < 30000) return false;   // 방금 실패했으면 잠시 기존 경로만
   try { return (await VideoDecoder.isConfigSupported({codec: VCODEC, optimizeForLatency: true})).supported; } catch { return false; }
 }
-function showFast(on){ cv.style.display = on ? 'block' : 'none'; vid.style.display = on ? 'none' : ''; }
+function showFast(on){
+  const useV = on && fast && fast.gw;   // video 요소로 보여 주는 중이면 fv, 아니면 캔버스
+  fv.style.display = useV ? 'block' : 'none'; cv.style.display = on && !useV ? 'block' : 'none'; vid.style.display = on ? 'none' : '';
+}
 async function fastOpen(info){
-  const W = videoWorkerGet();   // 실패하면(지원 안 함) 바로 예외 → 기존 경로
   const wt = new WebTransport(info.url, {serverCertificateHashes: [{algorithm: 'sha-256', value: Uint8Array.from(atob(info.hash), c => c.charCodeAt(0))}]});
   wt.closed.catch(() => {});
   try { await Promise.race([wt.ready, sleep(4000).then(() => { throw new Error('응답 없음'); })]); }
   catch (e) { try { wt.close(); } catch {} throw e; }
   const s = await wt.createBidirectionalStream();
-  const F = {wt, w: s.writable.getWriter(), dw: wt.datagrams.writable.getWriter(), frames: new Map(), last: -1, kfAt: 0,
-             off: null, offRtt: 1e9, srv: {}, prev: null, gen: ++vwGen, hw: 'no-preference',
-             st: {lost: 0, rec: 0, bytes: 0}, wv: {fps: 0, dec: null, draw: null, lat: null, skip: 0}};
-  W.postMessage({t: 'reset', gen: F.gen});   // 새 연결: Worker의 디코더·통계를 처음부터
+  const F = {wt, w: s.writable.getWriter(), dw: wt.datagrams.writable.getWriter(), frames: new Map(), last: -1, dec: null, kfAt: 0,
+             cn: 0, pend: new Map(), off: null, offRtt: 1e9, srv: {}, prev: null,
+             st: {out: 0, lost: 0, rec: 0, bytes: 0, decMs: 0, decN: 0, lat: 0, latN: 0, skip: 0, drawMs: 0}};
   // 스트림 쓰기는 앞 쓰기가 끝나야 다음이 나가서(크로미움 112) 연타하면 줄이 밀림 → 기다리는 동안 온 것은 한 번에 묶어 씀
   F.sq = []; F.sw = false; F.q = 0;
   const flush = () => { F.sw = true; const s = F.sq.join(''); F.sq = [];
     F.w.write(enc.encode(s)).catch(() => {}).then(() => { F.sw = false; if (F.sq.length) flush(); }); };
   F.send = o => { F.sq.push(JSON.stringify(o) + '\n'); if (!F.sw) flush(); };
   F.sendD = o => F.dw.write(enc.encode(JSON.stringify(o))).catch(() => {});
+  // 표시: 디코딩한 프레임을 MediaStreamTrackGenerator → <video>로 넘김. 색 변환·그리기를 브라우저 합성기가 맡아서
+  // JS에서 캔버스에 그리는 비용(이 클라이언트 실측 10~15ms)이 사라짐. 지원 안 하면 기존 캔버스 방식
+  if (window.MediaStreamTrackGenerator){
+    try {
+      F.trk = new MediaStreamTrackGenerator({kind: 'video'});
+      F.gw = F.trk.writable.getWriter(); F.gwBusy = 0;
+      fv.srcObject = new MediaStream([F.trk]);
+      fv.play().catch(() => {});
+    } catch { F.trk = F.gw = null; }
+  }
   F.send({t: 'auth', k: info.token, cfg: cfgObj()});
   fastCtrl(F, s.readable.getReader());
   fastVideo(F, wt.datagrams.readable.getReader());
@@ -508,7 +520,8 @@ async function fastOpen(info){
 function fastClose(F){
   if (!F) return;
   if (fast === F){ fast = null; showFast(false); }
-  if (vw && F.gen === vwGen) vw.postMessage({t: 'reset', gen: 0});   // 마지막 연결이 닫힐 때만 디코더 정리
+  try { F.dec && F.dec.state !== 'closed' && F.dec.close(); } catch {}
+  if (F.trk){ try { F.trk.stop(); } catch {} if (fv.srcObject && fv.srcObject.getTracks()[0] === F.trk) fv.srcObject = null; }
   try { F.wt.close(); } catch {}
 }
 async function fastCtrl(F, r){   // 호스트 에이전트 → 이 PC: pong(+서버 시각), 고속 경로 상태
@@ -572,104 +585,68 @@ function frameDone(F, fid, f){
   for (const id of [...F.frames.keys()]) if (((fid - id) & 0xffff) < 0x8000) F.frames.delete(id);
   const data = new Uint8Array(f.n);
   for (let i = 0; i < f.k; i++) data.set(f.parts[i].subarray(0, Math.min(VCH, f.n - i * VCH)), i * VCH);
-  vw.postMessage({t: 'f', data: data.buffer, key: f.key, ts: f.ts, off: F.off}, [data.buffer]);   // 복사 없이 넘김
+  fastDecode(F, data, f.key, f.ts);
 }
-// ---- 디코딩·그리기는 별도 스레드(Worker): 메인 스레드(수신·입력·상태창)와 서로 기다리지 않게 ----
-// 이 함수는 메인에서 실행되지 않고 소스 그대로 Worker로 들어감 (메인의 변수를 쓰면 안 됨)
-function videoWorker(){
-  let cx = null, codec = '', dec = null, hw = 'no-preference', hwTried = 0, gen = 0, cn = 0, resetAt = 0, w = 0, h = 0;
-  const pend = new Map(), zero = () => ({out: 0, decMs: 0, decN: 0, lat: 0, latN: 0, skip: 0, drawMs: 0});
-  let st = zero(), prev = zero(), prevT = performance.now();
-  const closeDec = () => { try { if (dec && dec.state !== 'closed') dec.close(); } catch (e) {} dec = null; pend.clear(); };
-  function draw(fr){
-    const p = pend.get(fr.timestamp); pend.delete(fr.timestamp);
-    // 디코더 안에 2프레임 넘게 밀려 있으면 이건 그리지 않고 버림. 이 클라이언트는 초당 ~50장이 한계라 안 버리면 지연이 1초까지 쌓임(실측)
-    if (pend.size > 2){ fr.close(); st.skip++; return; }
-    if (w !== fr.displayWidth || h !== fr.displayHeight){
-      w = cx.canvas.width = fr.displayWidth; h = cx.canvas.height = fr.displayHeight;
-      postMessage({t: 'size', w, h});
+function fastDecode(F, data, key, ts){
+  if (!F.dec || F.dec.state === 'closed'){
+    if (!key){   // 디코더는 키프레임부터 시작해야 함
+      if (performance.now() - F.kfAt > 1500){ F.kfAt = performance.now(); F.send({t: 'kf'}); }
+      return;
     }
-    const t1 = performance.now();
+    F.dec = new VideoDecoder({output: fr => fastDraw(F, fr), error: () => { F.dec = null; }});
+    F.dec.configure({codec: VCODEC, optimizeForLatency: true, hardwareAcceleration: F.hw || 'no-preference'});
+  }
+  const id = ++F.cn;
+  if (F.pend.size > 120) F.pend.clear();
+  F.pend.set(id, {ts, t0: performance.now()});
+  try { F.dec.decode(new EncodedVideoChunk({type: key ? 'key' : 'delta', timestamp: id, data})); } catch { F.dec = null; }
+}
+function fastDraw(F, fr){
+  const p = F.pend.get(fr.timestamp); F.pend.delete(fr.timestamp);
+  // 디코더 안에 2프레임 넘게 밀려 있으면 이건 그리지 않고 버림. 이 클라이언트는 초당 ~50장이 한계라 안 버리면 지연이 1초까지 쌓임(실측)
+  if (F.pend.size > 2){ fr.close(); F.st.skip++; return; }
+  fastW = fr.displayWidth; fastH = fr.displayHeight;
+  const t1 = performance.now();
+  if (F.gw){
+    // 앞 프레임을 아직 넘기는 중이면 이건 버림 (줄 세우면 그만큼 지연이 쌓임). 넘긴 프레임은 받는 쪽이 닫음
+    if (F.gwBusy){ fr.close(); F.st.skip++; return; }
+    F.gwBusy = 1;
+    F.gw.write(fr).catch(() => {}).then(() => { F.gwBusy = 0; });
+  } else {
+    if (cv.width !== fastW || cv.height !== fastH){ cv.width = fastW; cv.height = fastH; }
     cx.drawImage(fr, 0, 0);
-    st.drawMs += performance.now() - t1;
     fr.close();
-    st.out++;
-    if (!p) return;
-    st.decMs += performance.now() - p.t0; st.decN++;
-    if (p.off != null){   // 호스트가 프레임을 다 받은 때(인코딩 직후) → 이 PC 캔버스에 그린 때
-      const l = ((Date.now() + p.off) % 4294967296 - p.ts + 4294967296) % 4294967296;
-      if (l < 5000){ st.lat += l; st.latN++; }
-    }
   }
-  function decode(m){
-    if (!dec || dec.state === 'closed'){
-      if (!m.key){ postMessage({t: 'kf'}); return; }   // 디코더는 키프레임부터 시작해야 함
-      dec = new VideoDecoder({output: draw, error: () => { dec = null; }});
-      dec.configure({codec, optimizeForLatency: true, hardwareAcceleration: hw});
-    }
-    const id = ++cn;
-    if (pend.size > 120) pend.clear();
-    pend.set(id, {ts: m.ts, off: m.off, t0: performance.now()});
-    try { dec.decode(new EncodedVideoChunk({type: m.key ? 'key' : 'delta', timestamp: id, data: m.data})); } catch (e) { dec = null; }
+  F.st.drawMs += performance.now() - t1;
+  F.st.out++;
+  if (!p) return;
+  F.st.decMs += performance.now() - p.t0; F.st.decN++;
+  if (F.off != null){   // 호스트가 프레임을 다 받은 때(인코딩 직후) → 이 PC 캔버스에 그린 때
+    const l = ((Date.now() + F.off) % 4294967296 - p.ts + 4294967296) % 4294967296;
+    if (l < 5000){ F.st.lat += l; F.st.latN++; }
   }
-  setInterval(() => {
-    const now = performance.now(), dt = Math.max((now - prevT) / 1000, 0.2), d = k => st[k] - prev[k];
-    const n = d('decN'), avg = n ? d('decMs') / n : 0, out = d('out');
-    // 1초 구간 값은 여기서 계산 (메인의 1초 타이머와 박자가 어긋나도 fps가 0/120으로 튀지 않게)
-    const v = {fps: out / dt, dec: n ? avg : null, draw: out ? d('drawMs') / out : null, lat: d('latN') ? d('lat') / d('latN') : null, skip: d('skip')};
-    prev = {...st}; prevT = now;
-    // 디코딩이 밀리기 시작하면(평균 150ms 넘음) 쌓인 걸 버리고 새 키프레임부터 다시. 처음 한 번은 하드웨어/소프트웨어 디코더를 바꿔 봄
-    if (dec && avg > 150 && now - resetAt > 4000){
-      resetAt = now;
-      if (!hwTried){ hwTried = 1; hw = hw === 'prefer-software' ? 'prefer-hardware' : 'prefer-software'; }
-      closeDec();
-      postMessage({t: 'kf', now: 1});
-    }
-    if (gen) postMessage({t: 'st', gen, hw, v});
-  }, 1000);
-  onmessage = e => {
-    const m = e.data;
-    if (m.t === 'f'){ if (cx) decode(m); }
-    else if (m.t === 'init'){ cx = m.cv.getContext('2d', {alpha: false, desynchronized: true}); codec = m.codec; }   // desynchronized: 화면 합성을 덜 기다림
-    else if (m.t === 'reset'){ closeDec(); gen = m.gen; hw = 'no-preference'; hwTried = 0; resetAt = 0; st = zero(); prev = zero(); prevT = performance.now(); }
-  };
-}
-let vw = null, vwGen = 0;
-function videoWorkerGet(){
-  if (vw) return vw;
-  const oc = cv.transferControlToOffscreen();   // 캔버스는 한 번만 넘길 수 있음 → Worker는 페이지가 살아 있는 동안 계속 씀
-  const w = new Worker(URL.createObjectURL(new Blob(['(' + videoWorker + ')()'], {type: 'text/javascript'})));
-  w.postMessage({t: 'init', cv: oc, codec: VCODEC}, [oc]);
-  w.onmessage = e => {
-    const m = e.data, F = fast;
-    if (m.t === 'size'){ fastW = m.w; fastH = m.h; return; }
-    if (!F) return;
-    if (m.t === 'kf'){ if (m.now || performance.now() - F.kfAt > 1500){ F.kfAt = performance.now(); F.send({t: 'kf'}); } }
-    else if (m.t === 'st' && m.gen === F.gen){ F.wv = m.v; F.hw = m.hw; }
-  };
-  w.onerror = e => {   // Worker 안에서 예외 → 고속 경로를 잠시 끄고 기존 경로로
-    e.preventDefault();
-    fastFailAt = Date.now();
-    const F = fast;
-    if (F){ fastClose(F); if (joined){ hint('고속 경로 영상 처리 오류 → 기존 경로로 연결해요', 5000); connect(); } }
-  };
-  vw = w;
-  return w;
 }
 function fastHud(){   // 상태창 + 호스트에 1초마다 수신 상태 보고 (FEC 비율·자동 비트레이트 조절용)
-  const F = fast, s = F.st, now = performance.now(), v = F.wv;   // v: Worker가 1초마다 계산해 보내는 디코딩·그리기 값
-  const p = F.prev || {...s, bytes: 0, lost: 0, rec: 0, t: now - 1000};
+  const F = fast, s = F.st, now = performance.now(), p = F.prev || {...s, out: 0, bytes: 0, lost: 0, rec: 0, decMs: 0, decN: 0, lat: 0, latN: 0, t: now - 1000};
   const dt = Math.max((now - p.t) / 1000, 0.2), d = k => s[k] - p[k];
   F.send({t: 'st', lost: d('lost'), rec: d('rec')});
   F.prev = {...s, t: now};
-  const fps = v.fps, kbps = 8 * d('bytes') / dt / 1000, dec = v.dec, lat = v.lat;
+  const fps = d('out') / dt, kbps = 8 * d('bytes') / dt / 1000, dec = d('decN') ? d('decMs') / d('decN') : null, lat = d('latN') ? d('lat') / d('latN') : null;
   $('hCon').textContent = '고속 직통 · WebTransport UDP'; $('hCon').className = 'ok';
+  // 디코딩이 밀리기 시작하면(평균 150ms 넘음) 쌓인 걸 버리고 새 키프레임부터 다시. 처음 한 번은 하드웨어/소프트웨어 디코더를 바꿔 봄
+  if (dec != null && dec > 150 && now - (F.resetAt || 0) > 4000){
+    F.resetAt = now;
+    if (!F.hwTried){ F.hwTried = 1; F.hw = F.hw === 'prefer-software' ? 'prefer-hardware' : 'prefer-software'; }
+    try { F.dec && F.dec.close(); } catch {}
+    F.dec = null; F.pend.clear(); F.kfAt = 0;
+  }
   $('hCodec').textContent = 'H264 · WebCodecs(' + ({'prefer-software': '소프트웨어', 'prefer-hardware': '하드웨어'}[F.hw] || '자동') + ') ← NVENC';
   $('hRes').textContent = fastW + '×' + fastH; $('hFps').textContent = Math.round(fps);
   $('hBit').textContent = (kbps >= 1000 ? (kbps / 1000).toFixed(1) + ' Mbps' : Math.round(kbps) + ' kbps')
                           + (F.srv.br ? ` (목표 ${(F.srv.br / 1000).toFixed(1)}${F.srv.auto ? ' 자동' : ''})` : '');
   $('hLoss').textContent = `놓친 프레임 ${d('lost')} · FEC 복구 ${d('rec')}` + (F.srv.fec ? ` · 여분 1/${F.srv.fec}` : '');
-  $('hJb').textContent = `그리기 ${v.draw != null ? v.draw.toFixed(1) : '-'} ms · 밀려서 버림 ${v.skip}`; $('hDec').textContent = ms(dec);
+  const out = d('out');
+  $('hJb').textContent = `${F.gw ? 'video 표시' : '캔버스 그리기'} ${out ? (d('drawMs') / out).toFixed(1) : '-'} ms · 밀려서 버림 ${d('skip')}`; $('hDec').textContent = ms(dec);
   const k = F.srv.kin;   // 진단: 키가 호스트에 도착하기까지 (클라이언트→호스트 편도, 지난 1초)
   if (k && k[0]) $('hRtt').textContent = `${$('hRtt').textContent.split(' · 키')[0]} · 키 도착 평균 ${Math.round(k[1] / k[0])} / 최대 ${Math.round(k[2])} ms · 스트림이 먼저 ${k[3]}/${k[0]}`;
   $('hEnc').textContent = 'NVENC (초저지연)'; $('hQlr').textContent = F.srv.drops ? '호스트 대기열 버림 ' + F.srv.drops : '없음';
