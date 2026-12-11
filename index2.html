@@ -583,8 +583,8 @@ function fastDecode(F, data, key, ts){
 }
 function fastDraw(F, fr){
   const p = F.pend.get(fr.timestamp); F.pend.delete(fr.timestamp);
-  // 뒤에 더 새 프레임이 디코더에서 나오는 중이면 이건 그리지 않고 버림 (그리기가 느린 PC에서 밀림이 쌓이지 않게)
-  if (F.pend.size > 1){ fr.close(); F.st.skip++; return; }
+  // 디코더 안에 2프레임 넘게 밀려 있을 때만 이건 그리지 않고 버림. 디코딩이 ~21ms라 1~2프레임은 평소에도 안에 있음(실측: >1이면 초당 26장 버려짐)
+  if (F.pend.size > 2){ fr.close(); F.st.skip++; return; }
   if (cv.width !== fr.displayWidth || cv.height !== fr.displayHeight){ cv.width = fr.displayWidth; cv.height = fr.displayHeight; }
   const t1 = performance.now();
   cx.drawImage(fr, 0, 0);
