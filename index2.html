@@ -484,7 +484,7 @@ async function fastOpen(info){
   const s = await wt.createBidirectionalStream();
   const F = {wt, w: s.writable.getWriter(), dw: wt.datagrams.writable.getWriter(), frames: new Map(), last: -1, dec: null, kfAt: 0,
              cn: 0, pend: new Map(), off: null, offRtt: 1e9, srv: {}, prev: null,
-             st: {out: 0, lost: 0, rec: 0, bytes: 0, decMs: 0, decN: 0, lat: 0, latN: 0, drawMs: 0}};
+             st: {out: 0, lost: 0, rec: 0, bytes: 0, decMs: 0, decN: 0, lat: 0, latN: 0, skip: 0, drawMs: 0}};
   // 스트림 쓰기는 앞 쓰기가 끝나야 다음이 나가서(크로미움 112) 연타하면 줄이 밀림 → 기다리는 동안 온 것은 한 번에 묶어 씀
   F.sq = []; F.sw = false; F.q = 0;
   const flush = () => { F.sw = true; const s = F.sq.join(''); F.sq = [];
@@ -587,6 +587,8 @@ function fastDecode(F, data, key, ts){
 }
 function fastDraw(F, fr){
   const p = F.pend.get(fr.timestamp); F.pend.delete(fr.timestamp);
+  // 디코더 안에 2프레임 넘게 밀려 있으면 이건 그리지 않고 버림. 이 클라이언트는 초당 ~50장이 한계라 안 버리면 지연이 1초까지 쌓임(실측)
+  if (F.pend.size > 2){ fr.close(); F.st.skip++; return; }
   if (cv.width !== fr.displayWidth || cv.height !== fr.displayHeight){ cv.width = fr.displayWidth; cv.height = fr.displayHeight; }
   const t1 = performance.now();
   cx.drawImage(fr, 0, 0);
@@ -620,7 +622,7 @@ function fastHud(){   // 상태창 + 호스트에 1초마다 수신 상태 보�
                           + (F.srv.br ? ` (목표 ${(F.srv.br / 1000).toFixed(1)}${F.srv.auto ? ' 자동' : ''})` : '');
   $('hLoss').textContent = `놓친 프레임 ${d('lost')} · FEC 복구 ${d('rec')}` + (F.srv.fec ? ` · 여분 1/${F.srv.fec}` : '');
   const out = d('out');
-  $('hJb').textContent = `그리기 ${out ? (d('drawMs') / out).toFixed(1) : '-'} ms`; $('hDec').textContent = ms(dec);
+  $('hJb').textContent = `그리기 ${out ? (d('drawMs') / out).toFixed(1) : '-'} ms · 밀려서 버림 ${d('skip')}`; $('hDec').textContent = ms(dec);
   const k = F.srv.kin;   // 진단: 키가 호스트에 도착하기까지 (클라이언트→호스트 편도, 지난 1초)
   if (k && k[0]) $('hRtt').textContent = `${$('hRtt').textContent.split(' · 키')[0]} · 키 도착 평균 ${Math.round(k[1] / k[0])} / 최대 ${Math.round(k[2])} ms · 스트림이 먼저 ${k[3]}/${k[0]}`;
   $('hEnc').textContent = 'NVENC (초저지연)'; $('hQlr').textContent = F.srv.drops ? '호스트 대기열 버림 ' + F.srv.drops : '없음';
