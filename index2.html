@@ -826,7 +826,8 @@ document.addEventListener('keyup', onKey, true);
 const INPUT_T = new Set(['kd', 'ku', 'md', 'mu', 'wh']);
 function sendC(o){
   if (fast && o.t !== 'scr'){
-    if (INPUT_T.has(o.t)){ o.q = ++fast.q; fast.sendD(o); }   // 키·버튼은 데이터그램으로 먼저(빠름) + 스트림으로 한 번 더(손실 대비), 호스트가 한 번만 처리
+    // 키·버튼은 데이터그램으로 먼저(빠름) + 스트림으로 한 번 더(손실 대비). 호스트가 중복 제거를 지원할 때만(예전 호스트면 두 번 눌림)
+    if (fast.srv.inq && INPUT_T.has(o.t)){ o.q = ++fast.q; fast.sendD(o); }
     fast.send(o); if (o.t !== 'cfg') return;
   }   // 고속 경로면 조작은 에이전트로 바로 (화질 설정은 양쪽)
   if (dcC && dcC.readyState === 'open') dcC.send(JSON.stringify(o));
