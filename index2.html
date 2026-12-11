@@ -485,7 +485,11 @@ async function fastOpen(info){
   const F = {wt, w: s.writable.getWriter(), dw: wt.datagrams.writable.getWriter(), frames: new Map(), last: -1, dec: null, kfAt: 0,
              cn: 0, pend: new Map(), off: null, offRtt: 1e9, srv: {}, prev: null,
              st: {out: 0, lost: 0, rec: 0, bytes: 0, decMs: 0, decN: 0, lat: 0, latN: 0, skip: 0, drawMs: 0}};
-  F.send = o => F.w.write(enc.encode(JSON.stringify(o) + '\n')).catch(() => {});
+  // 스트림 쓰기는 앞 쓰기가 끝나야 다음이 나가서(크로미움 112) 연타하면 줄이 밀림 → 기다리는 동안 온 것은 한 번에 묶어 씀
+  F.sq = []; F.sw = false; F.q = 0;
+  const flush = () => { F.sw = true; const s = F.sq.join(''); F.sq = [];
+    F.w.write(enc.encode(s)).catch(() => {}).then(() => { F.sw = false; if (F.sq.length) flush(); }); };
+  F.send = o => { F.sq.push(JSON.stringify(o) + '\n'); if (!F.sw) flush(); };
   F.sendD = o => F.dw.write(enc.encode(JSON.stringify(o))).catch(() => {});
   F.send({t: 'auth', k: info.token, cfg: cfgObj()});
   fastCtrl(F, s.readable.getReader());
@@ -819,8 +823,12 @@ document.addEventListener('keydown', onKey, true);
 document.addEventListener('keyup', onKey, true);
 
 // ---------- 전송 ----------
+const INPUT_T = new Set(['kd', 'ku', 'md', 'mu', 'wh']);
 function sendC(o){
-  if (fast && o.t !== 'scr'){ fast.send(o); if (o.t !== 'cfg') return; }   // 고속 경로면 조작은 에이전트로 바로 (화질 설정은 양쪽)
+  if (fast && o.t !== 'scr'){
+    if (INPUT_T.has(o.t)){ o.q = ++fast.q; fast.sendD(o); }   // 키·버튼은 데이터그램으로 먼저(빠름) + 스트림으로 한 번 더(손실 대비), 호스트가 한 번만 처리
+    fast.send(o); if (o.t !== 'cfg') return;
+  }   // 고속 경로면 조작은 에이전트로 바로 (화질 설정은 양쪽)
   if (dcC && dcC.readyState === 'open') dcC.send(JSON.stringify(o));
 }
 let pendM = null, pendT = 0;
